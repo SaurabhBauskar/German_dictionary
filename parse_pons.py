@@ -493,6 +493,18 @@ _HEAD_CLEAN_RE = re.compile(
 )
 
 
+def clean_text(text):
+    """FTS-safe sense text: no NULs / control chars, no absurdly long rows."""
+    if text is None:
+        return None
+    t = text.replace("\x00", "")
+    t = "".join(ch for ch in t if ch >= " " or ch in "\t")
+    t = re.sub(r"[ \t]+", " ", t).strip()
+    if len(t) > 4000:
+        t = t[:4000].rsplit(" ", 1)[0]
+    return t
+
+
 def parse_entry(raw):
     main, variants, gender = parse_headword(raw)
     if not main:
@@ -608,6 +620,14 @@ def load_anchor_index(con):
 
 
 def reindex_fts(con):
+    """Provisional index; phase2_cleanup rebuilds it authoritatively later.
+
+    is_suppressed is added by phase2_cleanup, not by schema.sql, so the column
+    may not exist yet.  When it does, honour it: indexing suppressed rows here
+    makes validate_db's entries_fts check fail mid-pipeline for no real reason.
+    """
+    cols = {r[1] for r in con.execute("PRAGMA table_info(entries)")}
+    where = " WHERE e.is_suppressed = 0" if "is_suppressed" in cols else ""
     con.execute("INSERT INTO entries_fts(entries_fts) VALUES('delete-all')")
     con.execute(
         """
@@ -615,8 +635,8 @@ def reindex_fts(con):
         SELECT e.id, e.headword, e.headword_norm,
                COALESCE((SELECT group_concat(s.definition, ' ')
                          FROM senses s WHERE s.entry_id = e.id), '')
-        FROM entries e
-        """
+        FROM entries e"""
+        + where
     )
     con.commit()
 
@@ -675,6 +695,43 @@ def run_full(restart_flag=False, limit_pages=None):
                 rows,
             )
             stats["word_forms"] += cur.rowcount if cur.rowcount > 0 else 0
+
+    def attach_senses(entry_id, parsed):
+        """Write this PONS entry's senses to entry_id with source='pons'.
+
+        Used for BOTH PONS-only entries and matched anchor entries.  Sense
+        numbering restarts at 1 within PONS; existing source='langenscheidt'
+        senses are never read or touched.  `source` is what separates the two
+        sets and the UI groups by it, so a duplicated sense_number is expected
+        and is not a collision (there is no UNIQUE on (entry_id, sense_number)).
+        """
+        rows = []
+        for s in parsed["senses"]:
+            definition = s["def"] or " ".join(s["ex"])
+            extra = list(s["ex"])
+            definition, pulled = split_def_example(definition)
+            if pulled:
+                extra.insert(0, pulled)
+                stats["sense_example_split"] += 1
+            if not definition:
+                definition = extra.pop(0) if extra else " "
+            rows.append(
+                (entry_id, s["n"], clean_text(definition),
+                 clean_text("; ".join(extra)) if extra else None, None, SOURCE)
+            )
+        if not rows:
+            definition, pulled = split_def_example(parsed["raw"][:600])
+            if pulled:
+                stats["sense_example_split"] += 1
+            rows = [(entry_id, 1, clean_text(definition) or " ",
+                     clean_text(pulled), None, SOURCE)]
+            stats["sense_fallback_from_raw"] += 1
+        cur.executemany(
+            "INSERT INTO senses(entry_id, sense_number, definition, examples,"
+            " usage_label, source) VALUES (?,?,?,?,?,?)",
+            rows,
+        )
+        stats["senses"] += len(rows)
 
     def attach_phrases(entry_id, parsed):
         rows = [
@@ -741,6 +798,10 @@ def run_full(restart_flag=False, limit_pages=None):
             attach_forms(target, parsed)
             attach_relations(target, parsed)
             attach_phrases(target, parsed)
+            # The PONS definitions themselves are kept too (additive: the
+            # anchor's own source='langenscheidt' senses stay untouched).
+            attach_senses(target, parsed)
+            stats["matched_with_senses"] += 1 if parsed["senses"] else 0
             if parsed["syllabification"]:
                 cur.execute("SELECT syllabification FROM entries WHERE id=?", (target,))
                 prev = (cur.fetchone() or [None])[0] or ""
@@ -824,31 +885,7 @@ def run_full(restart_flag=False, limit_pages=None):
                 eid = cur.lastrowid
                 stats["entries_created"] += 1
             pons_index[hn][hi] = eid
-            rows = []
-            for s in parsed["senses"]:
-                definition = s["def"] or " ".join(s["ex"])
-                extra = list(s["ex"])
-                definition, pulled = split_def_example(definition)
-                if pulled:
-                    extra.insert(0, pulled)
-                    stats["sense_example_split"] += 1
-                if not definition:
-                    definition = extra.pop(0) if extra else " "
-                rows.append(
-                    (eid, s["n"], definition,
-                     "; ".join(extra) if extra else None, None, SOURCE)
-                )
-            if not rows:
-                definition, pulled = split_def_example(parsed["raw"][:600])
-                if pulled:
-                    stats["sense_example_split"] += 1
-                rows = [(eid, 1, definition or " ", pulled, None, SOURCE)]
-            cur.executemany(
-                "INSERT INTO senses(entry_id, sense_number, definition, examples,"
-                " usage_label, source) VALUES (?,?,?,?,?,?)",
-                rows,
-            )
-            stats["senses"] += len(rows)
+            attach_senses(eid, parsed)
             hwn = norm(parsed["headword"])
             cur.execute(
                 "INSERT OR IGNORE INTO word_forms(form, form_norm, entry_id, form_type, source)"

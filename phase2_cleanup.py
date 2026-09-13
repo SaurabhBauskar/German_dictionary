@@ -27,11 +27,20 @@ seven known defects cannot be, and are not attempted here:
             existing entry — so it is a parse-time fix paired with a merge,
             not a standalone UPDATE.
 
-NEVER DELETES. Every change here is an added row or a flag, so --revert is
-exact. Deleting would be irreversible without a full re-parse, and re-parsing
-the anchor cascade-deletes ~130k rows of PONS/Duden enrichment.
+NEVER DELETES. Almost every change here is an added row or a flag, so --revert
+is exact. Deleting would be irreversible without a full re-parse, and
+re-parsing the anchor cascade-deletes ~130k rows of PONS/Duden enrichment.
+
+ONE EXCEPTION, be aware of it: fix_hyphen_breaks() rewrites sense text in
+place, and --revert does NOT undo it. It is safe to re-run (rejoining an
+already-joined word is a no-op) and the original text is recoverable by
+re-parsing Langenscheidt, but it is not reversible from inside this script.
+That fix belongs in parse_langenscheidt.py; it lives here because putting it
+there would cost the full 45-minute re-parse chain for a text substitution.
+Move it into the parser during the next round that re-parses the anchor.
 """
 
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -65,8 +74,19 @@ JUNK_SQL = """
  OR headword LIKE '% ID %'
  OR headword LIKE '% B %'
  OR headword LIKE '%vERB%' OR headword LIKE '%ADJEKTIV%'
+ OR headword LIKE '%->%' OR headword LIKE '%→%'   -- OCR'd cross-reference arrow
  OR length(headword) > 30
 """
+
+# A hyphen+space before one of these is a coordinated compound, not a broken
+# line: "eine Gewürz- und Heilpflanze" must never become "Gewürzund".
+COORDINATORS = {"und", "oder", "bzw.", "bzw", "sowie", "wie", "aber", "sondern"}
+
+# Below this length the pre-hyphen fragment is a word-initial syllable
+# ("ge-", "ver-", "ab-"), so rejoining is safe. At or above it the fragment is
+# usually a complete word and the hyphen may be real ("schwarz- weiß"), so we
+# leave it alone. Under-fixing is the correct direction to err here.
+MIN_STANDALONE = 4
 
 
 def add_columns(db):
@@ -138,6 +158,101 @@ def suppress_junk(db):
           f"(affix entries and multiword lemmas untouched)")
 
 
+# PONS prints grammar headers ("I. mit OBJ (haben)") in the same run of text
+# as definitions, so the sense splitter emits them as senses. They are real
+# information but they are not definitions, and on the entry screen they would
+# appear as numbered senses beside genuine ones.
+#
+# Two gates, because a loose pattern would flag short real definitions: the
+# WHOLE string must be built from label tokens, AND it must contain at least
+# one token that only ever appears in a label (OBJ, a roman numeral, or a
+# dotted part-of-speech abbreviation). A bare word like "sein" is not enough.
+_LABEL_ONLY = re.compile(
+    r"^(?:[IVX]+\.|mit\s+OBJ|ohne\s+OBJ|\+?\s*OBJ|\(?(?:haben|sein)\)?"
+    r"|Adj\.|Adv\.|Subst\.|Vb\.|Präp\.|Konj\.|Pron\.|Interj\.|Num\."
+    r"|refl\.|unpers\.|intr\.|tr\.|[/,;.\s()])+$",
+    re.IGNORECASE,
+)
+_LABEL_EVIDENCE = re.compile(r"OBJ|^[IVX]+\.|\b(?:Adj|Adv|Subst|Vb|Präp|Konj|Pron)\.")
+
+
+def flag_label_senses(db):
+    """Defect 9 — grammar headers stored as senses.
+
+    Flagged, never deleted: "mit OBJ" genuinely records valency, so the data
+    is worth keeping. It just must not render as a definition.
+    """
+    cols = {r[1] for r in db.execute("PRAGMA table_info(senses)")}
+    if "is_label" not in cols:
+        db.execute("ALTER TABLE senses ADD COLUMN is_label INTEGER NOT NULL DEFAULT 0")
+        print("  added senses.is_label")
+
+    db.execute("UPDATE senses SET is_label = 0")
+    flagged = 0
+    for sid, definition in db.execute(
+        "SELECT id, definition FROM senses WHERE length(definition) < 50"
+    ).fetchall():
+        d = (definition or "").strip()
+        if d and _LABEL_ONLY.match(d) and _LABEL_EVIDENCE.search(d):
+            db.execute("UPDATE senses SET is_label = 1 WHERE id = ?", (sid,))
+            flagged += 1
+    db.commit()
+    print(f"  defect 9: {flagged} grammar-header senses flagged is_label "
+          f"(kept — they record valency, but must not render as definitions)")
+
+
+def fix_hyphen_breaks(db):
+    """Defect 8 — un-rejoined hyphenated line breaks left inside sense text.
+
+    "jemandem die Hand ge- ben" should read "geben". The project's OCR rules
+    require rejoining these, but that was only ever applied to headwords, so
+    ~2,000 senses still carry the artifact.
+
+    Three guards, because a naive rejoin corrupts real German:
+      1. never join across a coordinator ("Gewürz- und Heilpflanze")
+      2. the joined form must exist in ocr_lexicon.txt (PONS digital text)
+      3. skip when the pre-hyphen fragment is itself a long word, since the
+         hyphen is probably real ("schwarz- weiß")
+
+    NOT reversible by --revert. See the module docstring.
+    """
+    lex_path = Path(__file__).parent / "ocr_lexicon.txt"
+    if not lex_path.exists():
+        print("  defect 8: SKIPPED — ocr_lexicon.txt missing, cannot verify joins")
+        return
+    lexicon = {w.strip().lower() for w in lex_path.read_text().splitlines() if w.strip()}
+
+    pattern = re.compile(r"(\w+)- (\w+)")
+
+    def rejoin(text):
+        changed = False
+
+        def sub(m):
+            nonlocal changed
+            head, tail = m.group(1), m.group(2)
+            if tail.lower() in COORDINATORS:
+                return m.group(0)
+            if len(head) >= MIN_STANDALONE and head.lower() in lexicon:
+                return m.group(0)
+            if (head + tail).lower() not in lexicon:
+                return m.group(0)
+            changed = True
+            return head + tail
+
+        return pattern.sub(sub, text), changed
+
+    fixed = 0
+    for sid, definition in db.execute(
+        "SELECT id, definition FROM senses WHERE definition LIKE '%- %'"
+    ).fetchall():
+        new, changed = rejoin(definition)
+        if changed:
+            db.execute("UPDATE senses SET definition=? WHERE id=?", (new, sid))
+            fixed += 1
+    db.commit()
+    print(f"  defect 8: {fixed} senses had broken line-hyphens rejoined")
+
+
 def reindex_fts(db):
     """entries_fts is contentless — a plain DELETE raises OperationalError."""
     db.execute("INSERT INTO entries_fts(entries_fts) VALUES('delete-all')")
@@ -173,7 +288,9 @@ def main():
     print("applying:")
     skipped = fix_dead_keys(db)
     suppress_junk(db)
-    reindex_fts(db)
+    flag_label_senses(db)
+    fix_hyphen_breaks(db)
+    reindex_fts(db)  # must run last: it indexes the cleaned-up text
 
     if skipped:
         Path("phase2_skipped_forms.log").write_text("\n".join(sorted(set(skipped))))

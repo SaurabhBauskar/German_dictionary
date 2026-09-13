@@ -56,9 +56,14 @@ Phase 2: Database verification + cleanup — DONE
 
 ### Current DB state (validated, `validate_db.py` exits 0)
 58,793 entries (32,224 Langenscheidt + 26,569 PONS)
-80,716 senses | 160,001 word_forms | 9,540 relations
-103,865 phrases (87,579 collocation / 12,088 valency / 4,198 idiom)
-5,118 core-vocab | 1,142 flagged `is_true_homonym`
+**123,926 senses** (49,831 Langenscheidt + 74,095 PONS) | 160,001 word_forms
+9,540 relations | 103,865 phrases (87,579 colloc / 12,088 valency / 4,198 idiom)
+5,118 core-vocab | 1,142 `is_true_homonym` | 3,274 senses flagged `is_label`
+
+Senses grew 80,716 → 123,926 when PONS definitions were kept on matched
+entries (decision 1 below). The estimate going in was ~109,000; the real
+figure is higher because matched headwords are the COMMON words and average
+1.78 PONS senses, while PONS-only entries are rare compounds averaging 1.16.
 
 ### Resume here — next steps in order
 1. **Finish the Android SDK install.** Studio installs Android 17 by default;
@@ -114,6 +119,16 @@ Phase 2: Database verification + cleanup — DONE
   transformation, no re-parse needed.
 - `pos_null` 4,480 · `dead_keys` 595 (multiword lemmas, correct as they stand)
   · `empty_entries` 8. None matter until the entry screen exists.
+- **`senses.is_label`** flags 3,274 PONS grammar headers (`I. mit OBJ (haben)`,
+  `Adj.`) that the splitter emitted as senses. Kept because they record real
+  valency, but the entry screen MUST filter them or they render as numbered
+  definitions beside genuine ones.
+- `fix_hyphen_breaks` rejoined 651 of ~1,992 broken line-hyphens. The rest are
+  deliberately left: joining across a coordinator would turn
+  `Gewürz- und Heilpflanze` into `Gewürzund`, and `schwarz- weiß` has a real
+  hyphen. Under-fixing is the correct direction here.
+- `gut` and `Gut` both received the same 167 Duden phrases — Duden does not
+  distinguish them and the parser attaches to both rather than guessing.
 
 ### Re-parse ordering trap
 `entries` cascades ON DELETE to senses, word_forms, relations and phrases.
@@ -123,6 +138,46 @@ chain: **Langenscheidt → PONS → Duden → phase2_cleanup → validate_db**
 (~45 min). Batch every parser-level fix into one round.
 
 ---
+
+## Decisions made 2026-09-13 (do not silently revisit)
+
+**1. PONS definitions are kept on matched entries.** When a PONS headword
+matches a Langenscheidt entry, PONS's definition is now ALSO stored as a sense
+with `source='pons'`, alongside Langenscheidt's. Previously it was discarded —
+~28,000 definitions thrown away per run, an unsurfaced design error in the
+original merge brief.
+*Why:* PONS is a learner's dictionary and usually phrases things more simply.
+A second phrasing of a hard word is the whole point for a learner.
+*How to apply:* senses grow to ~109,000. The entry screen must render both
+sources, labelled. PONS sense numbering restarts at 1 within PONS — `source`
+is the separator, not the number. Never overwrite a Langenscheidt sense.
+
+**2. Two databases, not one.**
+- `dictionary.db` — read-only, ships as an APK asset, never written at runtime.
+- `userdata.db` — small Room database for bookmarks, flashcards, history,
+  settings and progress. References the dictionary by `entry_id` only.
+*Why:* Phase 7 backup would otherwise drag 58MB of static dictionary along to
+save a few KB; a future dictionary rebuild would wipe user data; and Room would
+have to manage a file it cannot fully validate because of the contentless FTS5
+tables.
+*How to apply:* this also de-risks the Room spike. If Room rejects the FTS5
+tables, use plain SQLite for the dictionary and Room only for user data —
+both paths are fine, so the spike chooses between them rather than passing
+or failing.
+
+**3. Duplicate spellings are grouped at DISPLAY time, never merged in data.**
+Search shows one row per spelling; tapping expands to each distinct meaning.
+*Why:* the duplication is mostly real content, not noise. `Atlas` is 1
+Langenscheidt entry + 5 genuine PONS homonyms (map book, the North African
+range, a silk fabric, the Greek god, the first cervical vertebra). `Bank` is
+legitimately two Langenscheidt entries. Only the first row of a group is a
+true overlap — merging would delete real meanings to fix a display problem.
+*How to apply:* Phase 5 UI work, `GROUP BY headword_norm`. Changes no data.
+
+**4. Search must weight headword columns above definitions.**
+Plain `MATCH 'Haus'` does NOT return `Haus` — the definitions column drowns it.
+Fix is query-level, no schema change:
+`ORDER BY bm25(entries_fts, 20.0, 20.0, 1.0)` — verified to put `Haus` first.
 
 ## Validation
 `.venv/bin/python validate_db.py` — exit 0 = no regressions.

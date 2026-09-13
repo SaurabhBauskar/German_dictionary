@@ -31,7 +31,7 @@ BASELINE = {
     "dead_keys": 595,        # defect 2 fixed; remainder are multiword lemmas
     "dup_norm_entries": 2466,   # collapsed by the OCR repairs + PONS re-merge
     "homonym_flagged": 1231,    # superseded as a signal by is_true_homonym
-    "junk_headwords": 404,      # malformed only, affixes excluded
+    "junk_visible": 0,          # junk still visible after cleanup; must stay 0
     "empty_entries": 8,         # entries with no senses, phrases or relations
     "pos_null": 4480,         # entries with no part_of_speech
 }
@@ -40,11 +40,16 @@ BASELINE = {
 # ("Alma Mater", "Buß- und Bettag") and affix entries ("-fähig", "-Spender")
 # are legitimate lexicography — an earlier `headword LIKE '% %'` test flagged
 # all of them and would have had a cleanup delete real entries.
+#
+# Keep identical to JUNK_SQL in phase2_cleanup.py. The check below measures
+# junk that is still VISIBLE (not suppressed), so if the two ever drift, this
+# reports a nonzero count rather than silently disagreeing.
 JUNK_SQL = """
     headword GLOB '[^A-Za-zÄÖÜäöüß-]*'      -- leading quote, digit, bullet
  OR headword LIKE '% ID %'                   -- OCR sense-marker leak
  OR headword LIKE '% B %'
  OR headword LIKE '%vERB%' OR headword LIKE '%ADJEKTIV%'
+ OR headword LIKE '%->%' OR headword LIKE '%→%'   -- OCR'd cross-reference arrow
  OR length(headword) > 30
 """
 
@@ -181,7 +186,14 @@ def check_baselined(db):
             "(SELECT headword_norm FROM entries GROUP BY headword_norm HAVING COUNT(*)>1)"
         ),
         "homonym_flagged": "SELECT COUNT(*) FROM entries WHERE homonym_index > 0",
-        "junk_headwords": f"SELECT COUNT(*) FROM entries WHERE {JUNK_SQL}",
+        # Junk still VISIBLE to the user. Should be 0 once phase2_cleanup has
+        # run. A nonzero value means either the cleanup was not re-run after a
+        # parse (PONS --restart resets is_suppressed on its rows) or the two
+        # copies of JUNK_SQL have drifted apart.
+        "junk_visible": (
+            "SELECT COUNT(*) FROM entries WHERE is_suppressed = 0"
+            f" AND ({JUNK_SQL})"
+        ),
         "empty_entries": (
             "SELECT COUNT(*) FROM entries e WHERE"
             " NOT EXISTS(SELECT 1 FROM senses s WHERE s.entry_id=e.id)"
