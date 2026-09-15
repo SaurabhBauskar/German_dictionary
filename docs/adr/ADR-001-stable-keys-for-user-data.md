@@ -1,6 +1,6 @@
 # ADR-001: User data references the dictionary by stable key, not entry_id
 
-**Status:** Proposed
+**Status:** Accepted 2026-09-16, with the key amended — see *Amendment* below
 **Date:** 2026-09-16
 **Supersedes:** the `entry_id` clause of Decision 2 in `Claude.md` (2026-09-13)
 
@@ -32,10 +32,53 @@ carries residual Duden absorption and the `Ohr`/`Öhr` anchor defect).
 
 ## Decision
 
-User data stores `(headword_norm, source, homonym_index)` as the durable
-reference, with `entry_id` kept only as a nullable cache. `dictionary.db`
-gains a `meta` table carrying a build identifier; when it changes, the app
-re-resolves cached ids from the stable key.
+User data stores a stable natural key as the durable reference, with
+`entry_id` kept only as a nullable cache. `dictionary.db` gains a `meta` table
+carrying a build identifier; when it changes, the app re-resolves cached ids
+from the stable key.
+
+The key is **`(headword, homonym_index, source)`** — the headword as printed.
+See *Amendment* for why it is not `headword_norm`.
+
+## Amendment (2026-09-16, at acceptance)
+
+As first drafted this ADR named `(headword_norm, source, homonym_index)` as the
+key. That tuple is **not unique**: grouping `entries` by it yields **387 groups
+covering 775 rows**. Three distinct Langenscheidt entries collapse to one key —
+
+| id | headword | headword_norm | homonym_index | source |
+|---|---|---|---|---|
+| 82557 | `S` | `s` | 0 | langenscheidt |
+| 82558 | `s.` | `s` | 0 | langenscheidt |
+| 82559 | `S.` | `s` | 0 | langenscheidt |
+
+— so a bookmark on `S.` would resolve to whichever row was returned first. That
+is a quieter version of the same silent-wrong-answer failure this ADR was
+written to remove.
+
+`(headword, homonym_index, source)` is used instead:
+
+1. **Unique by construction** — it is the existing
+   `UNIQUE (headword, homonym_index, source)` constraint on `entries`.
+   Measured duplicate groups: **0**.
+2. **Needs no new index.** It plans as
+   `SEARCH entries USING COVERING INDEX sqlite_autoindex_entries_1`, so the
+   lookup never touches the table. The original key plans only as
+   `SEARCH entries USING INDEX idx_entries_norm (headword_norm=?)` and would
+   have needed the composite index of the old Action Item 3.
+3. **Stability does not discriminate.** Measured across the two builds, the
+   printed-headword tuple survives 57,026 / 60,515 = **94.2%**; the
+   `headword_norm` tuple survives 56,662 / 60,134 = **94.2%**. Identical. The
+   case for the amendment rests on uniqueness and index coverage, not on
+   stability.
+
+`headword_norm` is retained as a **secondary** resolution lane: when the exact
+tuple misses (~5.8% of references after a rebuild, measured), retry on
+`headword_norm` and report the matches to the user as "this bookmark moved",
+rather than dropping the reference. That is the loud, recoverable failure this
+ADR asks for.
+
+Everything else below stands as written.
 
 ## Options Considered
 
@@ -102,6 +145,8 @@ what failed to resolve, instead of a best-effort lookup.
 
 1. [ ] Add `meta(key, value)` to `schema.sql`; parsers write a build id
 2. [ ] Define `userdata.db` schema with the stable tuple + nullable cached id
-3. [ ] Composite index on `(headword_norm, source, homonym_index)` in `entries`
-4. [ ] Resolve-on-version-change path in the data layer
-5. [ ] Correct Decision 2 in `Claude.md` to point at this ADR
+3. [x] ~~Composite index on `(headword_norm, source, homonym_index)`~~ — not
+       needed; the amended key is served by `sqlite_autoindex_entries_1`
+4. [ ] Resolve-on-version-change path in the data layer, including the
+       `headword_norm` fallback lane and the user-visible unresolved report
+5. [x] Correct Decision 2 in `Claude.md` to point at this ADR

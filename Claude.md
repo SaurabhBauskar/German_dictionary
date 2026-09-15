@@ -65,17 +65,44 @@ entries (decision 1 below). The estimate going in was ~109,000; the real
 figure is higher because matched headwords are the COMMON words and average
 1.78 PONS senses, while PONS-only entries are rare compounds averaging 1.16.
 
+Full plan: **`docs/PLAN-phases-3-8.md`** — phase-by-phase deliverables,
+dependencies, risks and binary acceptance criteria. The next steps below are
+its Gate 0.
+
 ### Resume here — next steps in order
-1. **Finish the Android SDK install.** Studio installs Android 17 by default;
-   the project targets **API 35**, so add it in SDK Manager. Skip the emulator
-   — deploy to the real S25 Ultra over USB.
-2. **Room/FTS5 spike — the last unknown that could force a rework.** A minimal
-   app that opens the 58MB pre-built DB as an asset and runs one FTS query.
-   Two questions: does Room's schema validator tolerate the undeclared FTS
-   shadow tables, and does the device's SQLite have FTS5 compiled in (it is a
-   compile-time option, not guaranteed). Answer these BEFORE writing entities,
-   DAOs and Hilt modules.
-3. Phase 3 proper, then Phase 4 (`GermanWordText`).
+1. ~~Finish the Android SDK install.~~ **DONE** — `platforms/android-35` is
+   installed (alongside `android-37.0`). Note `cmdline-tools` is absent, so
+   `sdkmanager` is unavailable; add SDK components through the Studio GUI.
+   `build-tools` has only `36.0.0`.
+2. ~~Install/choose a JDK.~~ **DONE — nothing installed.** There was no system
+   Java (`/usr/bin/java` is the macOS stub, and
+   `/Library/Java/JavaVirtualMachines` was empty), but Studio's bundled
+   OpenJDK **25.0.3** compiles and runs fine; it was simply invisible to the
+   shell. `~/.zshrc` now exports `JAVA_HOME` (Studio's JBR), `ANDROID_HOME`
+   and `platform-tools` on `PATH`; original backed up to `~/.zshrc.bak`.
+   Verified in a fresh interactive zsh: `java -version` → 25.0.3,
+   `adb version` → 1.0.41.
+   **Still open:** whether AGP accepts JDK 25. Untestable until the first
+   Gradle sync (`~/.gradle` does not exist — Gradle has never run here).
+   Fallback if it objects: `brew install --cask temurin@21` (Homebrew 7.0.2
+   is present) and point Studio's Gradle JDK at it.
+3. **Room/FTS5 spike — the last unknown that could force a rework.** A minimal
+   app that opens the pre-built DB as an asset and runs one FTS query.
+   Three questions, not two: does `androidx.sqlite:sqlite-bundled` resolve and
+   report `fts5` in `PRAGMA compile_options` (which would close the risk at
+   build time rather than at install time); does the device's SQLite have FTS5
+   compiled in (a compile-time option, not guaranteed); and does Room's schema
+   validator tolerate the undeclared FTS shadow tables. Answer these BEFORE
+   writing entities, DAOs and Hilt modules.
+4. Phase 3 proper, then Phase 4 (`GermanWordText`).
+
+**Deployment:** the app is *installed* as a sideloaded APK — that is the
+delivery mechanism and it does not change. **USB debugging is separate and
+stays on during development**: without it there is no logcat, no instrumented
+tests, and no on-device performance measurement, so a crash becomes
+unreportable. `adb` is already present at
+`~/Library/Android/sdk/platform-tools/adb` (37.0.1). Skip the emulator.
+Build the on-screen Diagnostics page anyway, for when the cable is not around.
 
 ### What the re-parse round fixed
 - **defect 1** Duden absorption 4.37% → 3.47%. `Öl ins Feuer gießen` was filed
@@ -90,7 +117,7 @@ figure is higher because matched headwords are the COMMON words and average
 - **defect 5** PONS definition/example split — 4,839 senses, ~97-99% precision,
   ~75-80% recall. Declines to split when unsure, so a non-split is an honest
   run-together field, never a fabricated boundary.
-- **defect 6** 404 malformed headwords flagged `is_suppressed`, excluded from
+- **defect 6** 434 malformed headwords flagged `is_suppressed`, excluded from
   FTS. Flagged, never deleted.
 - **defect 7** core vocab 3,856 → 5,118. The ★ is OCR'd as `★`, `♦` AND `*`;
   only `★` was being detected, so every `♦` word silently lost its star.
@@ -155,8 +182,12 @@ is the separator, not the number. Never overwrite a Langenscheidt sense.
 **2. Two databases, not one.**
 - `dictionary.db` — read-only, ships as an APK asset, never written at runtime.
 - `userdata.db` — small Room database for bookmarks, flashcards, history,
-  settings and progress. References the dictionary by `entry_id` only.
-*Why:* Phase 7 backup would otherwise drag 58MB of static dictionary along to
+  settings and progress. ~~References the dictionary by `entry_id` only.~~
+  **Superseded by ADR-001:** user data references the dictionary by the stable
+  key `(headword, homonym_index, source)`; `entry_id` is a nullable cache only.
+  Entry ids are rowids and are reassigned on every rebuild — measured, the old
+  and current builds share **zero** ids.
+*Why:* Phase 7 backup would otherwise drag 67MB of static dictionary along to
 save a few KB; a future dictionary rebuild would wipe user data; and Room would
 have to manage a file it cannot fully validate because of the contentless FTS5
 tables.
@@ -179,6 +210,13 @@ Plain `MATCH 'Haus'` does NOT return `Haus` — the definitions column drowns it
 Fix is query-level, no schema change:
 `ORDER BY bm25(entries_fts, 20.0, 20.0, 1.0)` — verified to put `Haus` first.
 
+## schema.sql is behind the live database
+`entries.is_suppressed` and `senses.is_label` exist only because
+`phase2_cleanup.py` adds them with `ALTER TABLE`. They are **not** in
+`schema.sql` (`is_true_homonym` is). A fresh `schema.sql` run therefore
+produces a database the app cannot query. Fold both into `schema.sql`, along
+with the ADR-003 views and the ADR-001 `meta` table.
+
 ## Validation
 `.venv/bin/python validate_db.py` — exit 0 = no regressions.
 FAIL = broken invariant · WARN = known defect at baseline · INFO = coverage.
@@ -193,7 +231,23 @@ Re-run it after any parser round; it re-emits separable-verb forms, re-applies
 `is_suppressed` and re-indexes FTS.
 
 ## Android packaging notes (Room itself still UNVERIFIED)
-- dictionary.db is ~58MB; the FTS index is only ~6MB of that.
+- **Measured 2026-09-16**, not estimated. `dictionary.db` as it sits:
+  **70,471,680 B** (67.2 MiB, 17,205 pages × 4,096). After the packaging
+  sequence below: **67,829,760 B** (64.69 MiB). Deflated as an APK asset:
+  **24,597,171 B** (23.46 MiB). Peak device cost after first-run extraction
+  ≈ 88 MiB (APK is not deleted). The FTS index is **8.74 MiB** of the total
+  (`_data` 8.00 + `_docsize` 0.68 + `_idx` 0.07 + `_config`), not ~6MB.
+  Largest objects: `senses` 19.24, `phrases` 9.93, `word_forms` 8.10 MiB.
+- **`PRAGMA user_version` is 0** and there is no `room_master_table`. Set
+  `user_version = 1` during packaging to match `@Database(version = 1)`, or
+  Room is expected to demand a 0→1 migration and fail.
+- **`bm25()` is only callable where the FTS5 table is the direct `FROM` source**
+  of that query block. It fails through a join plus `GROUP BY`, through a CTE,
+  and through a subquery — see ADR-002, which is why search is two steps.
+- **The FTS5 tokenizer folds diacritics**: `MATCH 'Läufer'` and `MATCH 'Laufer'`
+  both return 20 rows. Umlaut-insensitive search is free, but `Ohr`/`Öhr` are
+  indistinguishable in FTS — which interacts with the known anchor defect.
+  `headword_norm` preserves umlauts; FTS does not.
 - DB is in **WAL mode**. A single-file asset copy drops the `-wal` sidecar and
   silently loses committed pages. Before packaging:
   `PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE; VACUUM;`

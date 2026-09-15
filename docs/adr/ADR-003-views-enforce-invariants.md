@@ -1,6 +1,6 @@
 # ADR-003: Display invariants are enforced by views, not by discipline
 
-**Status:** Proposed
+**Status:** Accepted 2026-09-16
 **Date:** 2026-09-16
 
 ## Context
@@ -8,7 +8,7 @@
 The database carries two flags whose whole purpose is to keep bad rows off the
 screen:
 
-- `entries.is_suppressed` — 404 malformed headwords (`haushaltenBID->`,
+- `entries.is_suppressed` — 434 malformed headwords (`haushaltenBID->`,
   `aufwändig->`, leading-quote and OCR-marker leaks)
 - `senses.is_label` — 3,274 PONS grammar headers (`I. mit OBJ (haben)`,
   `Adj.`) that the sense splitter emitted as senses

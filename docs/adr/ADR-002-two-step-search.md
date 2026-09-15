@@ -1,6 +1,6 @@
 # ADR-002: Search is a two-step pipeline, not a single SQL query
 
-**Status:** Proposed
+**Status:** Accepted 2026-09-16
 **Date:** 2026-09-16
 **Relates to:** Decisions 3 and 4 in `Claude.md` (2026-09-13)
 
@@ -87,4 +87,4 @@ second fetch, reconsider Option B — but only with a measurement, not a hunch.
 1. [ ] Implement `searchRanked(query, limit)` returning ranked rowids
 2. [ ] Implement grouping fold with a tunable over-fetch factor
 3. [ ] Measure on the S25 Ultra; record the latency in `Claude.md`
-4. [ ] Note the bm25 context restriction in `Claude.md` Android packaging notes
+4. [x] Note the bm25 context restriction in `Claude.md` Android packaging notes
