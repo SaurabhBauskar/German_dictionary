@@ -41,8 +41,11 @@ captures/
 # 64.69 MiB raw, and `*.db` above already covers the file itself.
 dist/
 
-# Copied into the APK by the copyDictionaryAsset Gradle task.
-app/src/main/assets/
+# Release signing material. NEVER commit these: the .jks is the only thing that
+# can upgrade an installed build in place, and local.properties holds its
+# password in plain text.
+*.jks
+*.keystore
 
 # IDE
 .idea/
