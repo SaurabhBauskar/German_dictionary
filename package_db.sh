@@ -2,7 +2,10 @@
 #
 # Package dictionary.db as an Android APK asset.
 #
-#   ./package_db.sh [OUTPUT_DIR]        # default: build/
+#   ./package_db.sh [OUTPUT_DIR]        # default: dist/
+#
+# NOT build/ -- that is Gradle's own output directory and `gradlew clean`
+# would delete the packaged asset.
 #
 # WHY THIS IS A SCRIPT AND NOT A CHECKLIST. Four of these steps are silent
 # when skipped:
@@ -26,7 +29,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 SRC="dictionary.db"
-OUT_DIR="${1:-build}"
+OUT_DIR="${1:-dist}"
 OUT="$OUT_DIR/dictionary.db"
 PY=".venv/bin/python"
 

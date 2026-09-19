@@ -249,7 +249,7 @@ invalidate the user's caches.
 Current build: **`f7f73c683c87f260`**.
 
 ## Packaging: run package_db.sh, do not do it by hand
-`./package_db.sh [OUTPUT_DIR]` (default `build/`) validates the source, copies
+`./package_db.sh [OUTPUT_DIR]` (default `dist/` — **not** `build/`, which is Gradle's) validates the source, copies
 it, then checkpoints, sets `journal_mode=DELETE`, VACUUMs, sets
 `user_version=1`, and re-validates the copy with `--shipping` plus ten
 file-level assertions. Measured output: **67,842,048 B raw / 24,596,742 B
