@@ -86,14 +86,17 @@ its Gate 0.
    Gradle sync (`~/.gradle` does not exist — Gradle has never run here).
    Fallback if it objects: `brew install --cask temurin@21` (Homebrew 7.0.2
    is present) and point Studio's Gradle JDK at it.
-3. **Room/FTS5 spike — the last unknown that could force a rework.** A minimal
-   app that opens the pre-built DB as an asset and runs one FTS query.
-   Three questions, not two: does `androidx.sqlite:sqlite-bundled` resolve and
-   report `fts5` in `PRAGMA compile_options` (which would close the risk at
-   build time rather than at install time); does the device's SQLite have FTS5
-   compiled in (a compile-time option, not guaranteed); and does Room's schema
-   validator tolerate the undeclared FTS shadow tables. Answer these BEFORE
-   writing entities, DAOs and Hilt modules.
+3. ~~**Room/FTS5 spike**~~ — **the FTS5 half is CLOSED, 2026-09-19.**
+   `androidx.sqlite:sqlite-bundled-android:2.7.1` was downloaded from Google
+   Maven and its `jni/arm64-v8a/libsqliteJni.so` inspected: the embedded
+   compile options include **`ENABLE_FTS5`** (plus FTS3/FTS4/RTREE/STAT4), the
+   `bm25`, `snippet` and `highlight` symbols are present, and the engine is
+   **SQLite 3.50.1**. Bundling therefore makes the device's own SQLite
+   irrelevant, and costs **0.61 MiB** deflated for arm64-v8a alone — measured,
+   not estimated.
+   **Still open:** whether Room's schema validator tolerates the undeclared FTS
+   shadow tables, and whether `@Database(version = 1)` accepts the asset. Both
+   need a Gradle project, so they are Gate 0.3 work, not a separate spike.
 4. Phase 3 proper, then Phase 4 (`GermanWordText`).
 
 **Deployment:** the app is *installed* as a sideloaded APK — that is the
@@ -210,12 +213,50 @@ Plain `MATCH 'Haus'` does NOT return `Haus` — the definitions column drowns it
 Fix is query-level, no schema change:
 `ORDER BY bm25(entries_fts, 20.0, 20.0, 1.0)` — verified to put `Haus` first.
 
-## schema.sql is behind the live database
-`entries.is_suppressed` and `senses.is_label` exist only because
-`phase2_cleanup.py` adds them with `ALTER TABLE`. They are **not** in
-`schema.sql` (`is_true_homonym` is). A fresh `schema.sql` run therefore
-produces a database the app cannot query. Fold both into `schema.sql`, along
-with the ADR-003 views and the ADR-001 `meta` table.
+## schema.sql drift — FIXED 2026-09-19
+`schema.sql` now declares `is_suppressed`, `is_label` and `is_true_homonym`,
+**at the end of their tables**, matching the ordinals the live database got
+from `ALTER TABLE`. It also declares the `meta` table and all three views, so a
+fresh `schema.sql` run produces a database the app can query.
+
+`phase2_cleanup.py` still adds the same objects to existing databases, so
+neither path needs the other and no re-parse is required to gain them.
+
+## Query the views, not the raw tables (ADR-003)
+`dictionary.db` now carries three views. Application code queries these;
+`validate_db.py` and tooling keep using the raw tables, because counting
+suppressed rows requires seeing them.
+
+| View | Filters | Rows |
+|---|---|---|
+| `searchable_entries` | `is_suppressed = 0` | 58,359 |
+| `display_senses` | `is_label = 0` | 120,652 |
+| `resolvable_forms` | tap targets on unsuppressed entries | 159,029 |
+
+`resolvable_forms` is an extension beyond ADR-003 as written. 972 `word_forms`
+rows point at suppressed entries, so a tap could navigate onto a malformed
+headword while bypassing `searchable_entries` entirely. **ADR-003 does not yet
+record this view** — amend it or drop the view.
+
+## dictionary.db build identity (ADR-001)
+`meta(key, value)` holds `build_id`, `built_at` and `schema_version`.
+`build_id` is a sha256 prefix over the ordered `(id, headword, homonym_index,
+source)` tuples — i.e. it fingerprints the id-to-stable-key mapping, which is
+exactly what `userdata.db`'s cached `entry_id` values depend on. Content-derived
+rather than a timestamp, so rebuilding identical data does NOT needlessly
+invalidate the user's caches.
+
+Current build: **`f7f73c683c87f260`**.
+
+## Packaging: run package_db.sh, do not do it by hand
+`./package_db.sh [OUTPUT_DIR]` (default `build/`) validates the source, copies
+it, then checkpoints, sets `journal_mode=DELETE`, VACUUMs, sets
+`user_version=1`, and re-validates the copy with `--shipping` plus ten
+file-level assertions. Measured output: **67,842,048 B raw / 24,596,742 B
+deflated (23.46 MiB)** — the APK asset cost.
+
+`validate_db.py` now takes an optional path, which is what lets `--shipping`
+be run against the packaged copy rather than the working database.
 
 ## Validation
 `.venv/bin/python validate_db.py` — exit 0 = no regressions.

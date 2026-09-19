@@ -1,7 +1,23 @@
 # Execution Plan — Phases 3–8
 
 **Author:** planning session, 2026-09-19. Supersedes the 2026-09-16 draft (commit `b387638`).
-**Status:** Draft for approval. Creates no code, changes no schema, marks no ADR Accepted.
+**Status:** Gate 0 items 1 and 3 are DONE — see *Implementation log* below.
+Remaining: the Gradle sync (Gate 0.3) and the USB decision (Gate 0.4).
+
+## Implementation log — 2026-09-19
+
+| Gate 0 item | State |
+|---|---|
+| 0.1 Implement the accepted ADRs | **DONE.** `schema.sql` + `phase2_cleanup.py` now create `searchable_entries`, `display_senses`, `resolvable_forms` and `meta`. Applied to the live database; `validate_db.py` exits 0 with the new invariants as FAIL-level checks. `build_id` = `f7f73c683c87f260` |
+| 0.2 SQLite/FTS5 spike | **HALF DONE — the risk is closed.** `ENABLE_FTS5` is compiled into `androidx.sqlite:sqlite-bundled` 2.7.1. See §5.2. What remains is Room-vs-raw, which needs a Gradle project |
+| 0.3 First Gradle sync | Open |
+| 0.4 USB debugging decision | Open — needs the user |
+| (new) `package_db.sh` | **DONE.** Runs end to end; output 67,842,048 B raw / 24,596,742 B deflated |
+
+One thing was decided rather than deferred: `resolvable_forms` (§3.2), proposed
+here as an extension to ADR-003, was **implemented**. It is a view — no storage,
+no data change, removable with one `DROP VIEW`. ADR-003 should be amended to
+record it, or the view dropped.
 
 Every figure below was measured in this session against the working tree and a
 read-only handle on `dictionary.db`, or against a scratchpad copy for anything
@@ -597,8 +613,9 @@ exactly as the previous draft concluded — now with the number behind it.
 
 - **APK ≈ 23.46 MiB of asset + framework.** Compose + Hilt + Room + Navigation
   with R8 on a single `arm64-v8a` ABI is roughly 4–8 MiB
-  `[unverified — measure at Phase 3 with the real dependency set]`. Add ~1–3 MiB
-  more if bundled SQLite is chosen (§5.2) `[unverified]`. Expect **28–35 MiB**.
+  `[unverified — measure at Phase 3 with the real dependency set]`. Add
+  **0.61 MiB** for bundled SQLite, arm64-only (§5.2, measured). Expect
+  **28–32 MiB**.
 - **First run must extract.** SQLite cannot open a deflated asset in place, so
   the 64.69 MiB file is streamed to app-private storage.
 - **Peak transient cost ≈ APK + 64.69 MiB ≈ 93–100 MiB.** Steady state is the
@@ -647,9 +664,43 @@ ships a real Android target, `sqlite-bundled-android`, at the same versions.
 This closes the previous draft's largest `[unverified]` — the artifact is real
 and resolvable.
 
-**Still `[unverified]`, and it is now the single most important thing the spike
-checks:** whether that artifact's native build has `ENABLE_FTS5` compiled in.
-Verifiable two ways, in increasing cost:
+**RESOLVED 2026-09-19 — FTS5 is compiled in.** `sqlite-bundled-android:2.7.1`
+was downloaded from Google Maven and its `jni/arm64-v8a/libsqliteJni.so`
+inspected directly. The binary's embedded compile options include:
+
+```
+ENABLE_FTS3  ENABLE_FTS3_PARENTHESIS  ENABLE_FTS4  ENABLE_FTS5
+ENABLE_RTREE  ENABLE_STAT4  ENABLE_MATH_FUNCTIONS  ENABLE_COLUMN_METADATA
+THREADSAFE=2  COMPILER=clang-19.1.4
+```
+
+`bm25`, `snippet` and `highlight` are all present as symbols, and the bundled
+engine is **SQLite 3.50.1** (source id dated 2025-06-06). Two consequences:
+
+- **The project's largest technical risk is closed at build time**, without a
+  device, exactly as this section argued it should be. Search can be designed
+  on FTS5 with confidence, and §5.4's fallback moves from "likely needed" to
+  "contingency only".
+- 3.50.1 is well above the 3.35 that `MATERIALIZED` requires, so §3.4's
+  one-query alternative **would** work if bundled SQLite is adopted. That
+  removes argument 1 of the three given there for keeping ADR-002's two-step.
+  Arguments 2 and 3 (testability; 1.74 ms vs 0.75 ms is imperceptible) stand,
+  so the recommendation does not change — but it now rests on two legs, not
+  three.
+
+**Measured APK cost of bundling**, deflated, from the same AAR:
+
+| ABI | raw | deflated |
+|---|---|---|
+| **arm64-v8a** (the only one to ship) | 1,281,456 | **642,192 B — 0.61 MiB** |
+| armeabi-v7a | 1,254,892 | 622,744 |
+| x86 / x86_64 | 1,140,764 / 1,189,688 | 631,501 / 622,917 |
+
+0.61 MiB is far below this section's earlier 1–3 MiB guess. At that price,
+bundling is not a trade-off — take it.
+
+The original verification recipe, kept because it is how the above was produced
+and how to re-check it on a version bump:
 
 ```bash
 # build-time, no device: inspect the published AAR's native library
@@ -963,6 +1014,10 @@ push.
 ---
 
 ## First five actions, in order
+
+> **Actions 1–3 are complete as of 2026-09-19** — see the Implementation log at
+> the top of this document. They are kept below as the record of what was done.
+> Actions 4 and 5 are the live ones.
 
 1. **Implement the three accepted ADRs in the pipeline.** Add
    `searchable_entries` and `display_senses` (ADR-003 AI 1–2) and `meta(key,

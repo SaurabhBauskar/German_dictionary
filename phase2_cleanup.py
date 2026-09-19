@@ -31,6 +31,10 @@ NEVER DELETES. Almost every change here is an added row or a flag, so --revert
 is exact. Deleting would be irreversible without a full re-parse, and
 re-parsing the anchor cascade-deletes ~130k rows of PONS/Duden enrichment.
 
+The ADR-003 views and the ADR-001 meta table are structure rather than
+cleanup output, so --revert leaves them in place; dropping them would break
+the app instead of restoring a pre-cleanup state.
+
 ONE EXCEPTION, be aware of it: fix_hyphen_breaks() rewrites sense text in
 place, and --revert does NOT undo it. It is safe to re-run (rejoining an
 already-joined word is a no-op) and the original text is recoverable by
@@ -40,9 +44,11 @@ there would cost the full 45-minute re-parse chain for a text substitution.
 Move it into the parser during the next round that re-parses the anchor.
 """
 
+import hashlib
 import re
 import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from normalize import normalize_headword
@@ -268,6 +274,96 @@ def reindex_fts(db):
     print(f"  FTS re-indexed: {n} searchable entries (suppressed rows excluded)")
 
 
+# --- ADR-001 / ADR-003 structural objects -----------------------------------
+#
+# These are not defect fixes; they are the schema objects the app depends on.
+# They live here as well as in schema.sql so that a database built before they
+# existed gains them without the 45-minute re-parse chain.
+#
+# --revert deliberately leaves them alone. They are structure, not cleanup
+# artifacts, and dropping them would break the app rather than restore a
+# pre-cleanup state.
+
+SCHEMA_VERSION = "1"
+
+VIEWS = {
+    # ADR-003, as accepted.
+    "searchable_entries":
+        "SELECT * FROM entries WHERE is_suppressed = 0",
+    "display_senses":
+        "SELECT * FROM senses WHERE is_label = 0",
+    # Extends ADR-003 to Rule 2's tap targets, which the ADR did not cover:
+    # word_forms points at entries by id, so a tap could land on a suppressed
+    # headword while bypassing searchable_entries entirely.
+    "resolvable_forms":
+        "SELECT w.* FROM word_forms w JOIN entries e ON e.id = w.entry_id"
+        " WHERE e.is_suppressed = 0",
+}
+
+
+def create_views(db):
+    """ADR-003 — make the display filters structural instead of remembered.
+
+    Dropped and recreated rather than CREATE IF NOT EXISTS, so that editing a
+    definition above actually takes effect on a database that already has the
+    old one. Views hold no data, so this is free and non-destructive.
+    """
+    for name, body in VIEWS.items():
+        db.execute(f"DROP VIEW IF EXISTS {name}")
+        db.execute(f"CREATE VIEW {name} AS {body}")
+    db.commit()
+    counts = {n: db.execute(f"SELECT COUNT(*) FROM {n}").fetchone()[0] for n in VIEWS}
+    print("  ADR-003 views: " + ", ".join(f"{n}={c}" for n, c in counts.items()))
+
+
+def compute_build_id(db):
+    """Fingerprint the id -> stable-key mapping.
+
+    ADR-001: userdata.db caches entries.id, which is a rowid and is reassigned
+    on every rebuild. The cache is valid exactly as long as every id still maps
+    to the same (headword, homonym_index, source) tuple — so that mapping is
+    what gets hashed, not the file and not the row counts.
+
+    A content-derived id rather than a timestamp, so that rebuilding identical
+    data does NOT needlessly invalidate the user's cached ids. Getting this
+    wrong in the safe direction costs one re-resolve; getting it wrong in the
+    unsafe direction silently points a bookmark at another word.
+    """
+    h = hashlib.sha256()
+    for row in db.execute(
+        "SELECT id, headword, homonym_index, source FROM entries ORDER BY id"
+    ):
+        h.update(repr(row).encode("utf-8"))
+        h.update(b"\x00")
+    return h.hexdigest()[:16]
+
+
+def write_meta(db):
+    """ADR-001 — record which build this is, so stale caches can be detected."""
+    db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    previous = dict(db.execute("SELECT key, value FROM meta"))
+    build_id = compute_build_id(db)
+    for key, value in (
+        ("build_id", build_id),
+        ("built_at", datetime.now(timezone.utc).isoformat(timespec="seconds")),
+        ("schema_version", SCHEMA_VERSION),
+    ):
+        db.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+    db.commit()
+    was = previous.get("build_id")
+    if was is None:
+        print(f"  ADR-001 meta: build_id={build_id} (first write)")
+    elif was == build_id:
+        print(f"  ADR-001 meta: build_id={build_id} unchanged — cached ids stay valid")
+    else:
+        print(f"  ADR-001 meta: build_id {was} -> {build_id} — "
+              f"userdata.db must re-resolve every cached entry_id")
+
+
 def main():
     if not DB.exists():
         print(f"dictionary.db not found at {DB}")
@@ -291,6 +387,12 @@ def main():
     flag_label_senses(db)
     fix_hyphen_breaks(db)
     reindex_fts(db)  # must run last: it indexes the cleaned-up text
+
+    # Structural objects, not defect fixes. Views must come after the
+    # flags they filter on exist; meta must come last, because build_id
+    # fingerprints the final id -> stable-key mapping.
+    create_views(db)
+    write_meta(db)
 
     if skipped:
         Path("phase2_skipped_forms.log").write_text("\n".join(sorted(set(skipped))))

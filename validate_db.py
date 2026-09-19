@@ -19,7 +19,18 @@ from pathlib import Path
 
 from normalize import normalize_headword
 
-DB = Path(__file__).parent / "dictionary.db"
+DEFAULT_DB = Path(__file__).parent / "dictionary.db"
+
+
+def db_path(argv):
+    """Optional positional path, so package_db.sh can gate the PACKAGED copy.
+
+    --shipping asserts journal_mode and user_version, which are deliberately
+    wrong on the working database and only correct after packaging. Without a
+    path argument that combination could never be validated.
+    """
+    args = [a for a in argv[1:] if not a.startswith("-")]
+    return Path(args[0]) if args else DEFAULT_DB
 
 # Known defects, measured after ALL THREE sources merged.
 # Lower these as cleanups land. See Claude.md "Known defects".
@@ -97,6 +108,17 @@ def check_shippable(db, shipping):
             "journal_mode",
             "WAL — before packaging run: PRAGMA wal_checkpoint(TRUNCATE); "
             "PRAGMA journal_mode=DELETE; VACUUM;",
+        )
+
+    # Room's @Database(version = 1) is expected to demand a 0->1 migration
+    # against a user_version = 0 asset and fail. package_db.sh sets it; this
+    # is the gate that stops an unset one reaching the APK.
+    uv = db.execute("PRAGMA user_version").fetchone()[0]
+    if uv != 1:
+        record(
+            "FAIL" if shipping else "INFO",
+            "user_version",
+            f"{uv} — package_db.sh sets it to 1; Room expects 1, not 0",
         )
 
 
@@ -213,6 +235,63 @@ def check_baselined(db):
             record("WARN", name, f"{got} (known defect, at baseline)")
 
 
+def check_structural(db):
+    """ADR-001 and ADR-003 objects the app depends on.
+
+    These are FAIL, not WARN. A missing view means every query in the app must
+    remember to filter, which is the failure ADR-003 exists to remove; a missing
+    build_id means a dictionary rebuild silently invalidates user data with no
+    way to detect it. Both are created by phase2_cleanup.py, so the remedy is
+    always "re-run the cleanup", never a re-parse.
+    """
+    views = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='view'")}
+    for want in ("searchable_entries", "display_senses", "resolvable_forms"):
+        if want not in views:
+            record("FAIL", f"view:{want}", "missing — re-run phase2_cleanup.py")
+
+    # The views must agree with the raw tables they filter. A view that has
+    # drifted from its flag is worse than no view, because it looks enforced.
+    if "searchable_entries" in views:
+        a = db.execute("SELECT COUNT(*) FROM searchable_entries").fetchone()[0]
+        b = db.execute("SELECT COUNT(*) FROM entries WHERE is_suppressed=0").fetchone()[0]
+        if a != b:
+            record("FAIL", "searchable_entries", f"{a} rows vs {b} unsuppressed entries")
+    if "display_senses" in views:
+        a = db.execute("SELECT COUNT(*) FROM display_senses").fetchone()[0]
+        b = db.execute("SELECT COUNT(*) FROM senses WHERE is_label=0").fetchone()[0]
+        if a != b:
+            record("FAIL", "display_senses", f"{a} rows vs {b} non-label senses")
+    if "resolvable_forms" in views:
+        # Rule 2's tap targets must never reach a suppressed headword.
+        n = db.execute(
+            "SELECT COUNT(*) FROM resolvable_forms r"
+            " JOIN entries e ON e.id = r.entry_id WHERE e.is_suppressed = 1"
+        ).fetchone()[0]
+        if n:
+            record("FAIL", "resolvable_forms", f"{n} tap targets reach suppressed entries")
+
+    # ADR-001: the tuple user data references must be unique, or a bookmark
+    # resolves to whichever row comes back first.
+    n = db.execute(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM entries"
+        " GROUP BY headword, homonym_index, source HAVING COUNT(*)>1)"
+    ).fetchone()[0]
+    if n:
+        record("FAIL", "stable_key_unique", f"{n} duplicate (headword, homonym_index, source) groups")
+
+    has_meta = db.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='meta'"
+    ).fetchone()[0]
+    if not has_meta:
+        record("FAIL", "meta", "table missing — re-run phase2_cleanup.py")
+    else:
+        meta = dict(db.execute("SELECT key, value FROM meta"))
+        if not meta.get("build_id"):
+            record("FAIL", "meta.build_id", "absent or empty — userdata.db cannot detect a rebuild")
+        else:
+            record("INFO", "meta.build_id", meta["build_id"])
+
+
 def check_coverage(db):
     for label, sql in {
         "entries": "SELECT COUNT(*) FROM entries",
@@ -240,9 +319,12 @@ def check_coverage(db):
 
 def main():
     shipping = "--shipping" in sys.argv
+    DB = db_path(sys.argv)
     if not DB.exists():
         print(f"FAIL  dictionary.db not found at {DB}")
         return 1
+    if DB != DEFAULT_DB:
+        print(f"validating {DB}")
 
     db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     db.execute("PRAGMA foreign_keys=ON")
@@ -255,6 +337,7 @@ def main():
         check_rule2,
         check_phrase_columns,
         check_fts,
+        check_structural,
         check_baselined,
         check_coverage,
     ):
