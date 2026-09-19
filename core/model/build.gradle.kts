@@ -9,6 +9,16 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
+// Must match the java block above. Without this, Kotlin defaults jvmTarget to
+// the JDK running Gradle -- 25 here -- and the build fails with "Inconsistent
+// JVM-target compatibility detected for tasks compileJava (17) and
+// compileKotlin (25)". The Android modules set the same pair explicitly.
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 dependencies {
     testImplementation(libs.junit)
     // Data-contract tests run against the real dictionary.db on the desktop;

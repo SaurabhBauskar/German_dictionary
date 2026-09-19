@@ -1,8 +1,14 @@
 # Version catalog — the single place versions are declared.
 #
-# EVERY version below was confirmed to exist on Google Maven or Maven Central
-# on 2026-09-19. What is NOT confirmed is that they are mutually compatible;
-# the first Gradle sync is the test (Gate 0.3 in docs/PLAN-phases-3-8.md).
+# All 18 versions below, and all 7 plugin markers, were confirmed resolvable on
+# Google Maven / Maven Central / the Gradle Plugin Portal on 2026-09-19.
+# What is NOT confirmed is that they are mutually compatible, or that AGP 9.4.1
+# accepts JDK 25; the first Gradle sync is the test (Gate 0.3 in
+# docs/PLAN-phases-3-8.md).
+#
+# When bumping any of these, re-check the plugin MARKER, not just the library:
+# alias(libs.plugins.x) resolves "<id>:<id>.gradle.plugin:<version>", which is a
+# separate artifact and can be missing for a version that otherwise exists.
 #
 # Two choices are deliberate and worth not "upgrading" casually:
 #
