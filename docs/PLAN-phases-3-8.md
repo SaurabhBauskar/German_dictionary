@@ -1,8 +1,8 @@
 # Execution Plan — Phases 3–8
 
 **Author:** planning session, 2026-09-19. Supersedes the 2026-09-16 draft (commit `b387638`).
-**Status:** Gate 0 items 1 and 3 are DONE — see *Implementation log* below.
-Remaining: the Gradle sync (Gate 0.3) and the USB decision (Gate 0.4).
+**Status:** **Gate 0 is COMPLETE.** The project builds end to end. Phase 3 is
+unblocked. See *Implementation log* below.
 
 ## Implementation log — 2026-09-19
 
@@ -10,8 +10,9 @@ Remaining: the Gradle sync (Gate 0.3) and the USB decision (Gate 0.4).
 |---|---|
 | 0.1 Implement the accepted ADRs | **DONE.** `schema.sql` + `phase2_cleanup.py` now create `searchable_entries`, `display_senses`, `resolvable_forms` and `meta`. Applied to the live database; `validate_db.py` exits 0 with the new invariants as FAIL-level checks. `build_id` = `f7f73c683c87f260` |
 | 0.2 SQLite/FTS5 spike | **HALF DONE — the risk is closed.** `ENABLE_FTS5` is compiled into `androidx.sqlite:sqlite-bundled` 2.7.1. See §5.2. What remains is Room-vs-raw, which needs a Gradle project |
-| 0.3 First Gradle sync | Open |
-| 0.4 USB debugging decision | Open — needs the user |
+| 0.3 First Gradle sync | **DONE.** `:app:assembleDebug` and `:app:assembleRelease` both green on Gradle 9.7.1 / JDK 25. **AGP accepts JDK 25** — no Temurin needed |
+| 0.4 USB debugging decision | **DONE.** USB stays on during development; sideloading remains the install mechanism. They were never alternatives |
+| (new) Toolchain matrix | Found by building, not by reading. AGP 8 needs Gradle ≤9.5; Hilt 2.60.1 needs AGP ≥9; AGP 9 rejects kotlin-android; AGP 9 built-in Kotlin needs KSP 2.3.x. See `gradle/libs.versions.toml` |
 | (new) `package_db.sh` | **DONE.** Runs end to end; output 67,842,048 B raw / 24,596,742 B deflated |
 
 One thing was decided rather than deferred: `resolvable_forms` (§3.2), proposed
@@ -611,11 +612,20 @@ exactly as the previous draft concluded — now with the number behind it.
 
 ### 4.3 APK and device storage
 
-- **APK ≈ 23.46 MiB of asset + framework.** Compose + Hilt + Room + Navigation
-  with R8 on a single `arm64-v8a` ABI is roughly 4–8 MiB
-  `[unverified — measure at Phase 3 with the real dependency set]`. Add
-  **0.61 MiB** for bundled SQLite, arm64-only (§5.2, measured). Expect
-  **28–32 MiB**.
+- **APK, MEASURED 2026-09-19 by building it — not estimated.**
+
+  | Variant | Bytes | MiB |
+  |---|---|---|
+  | debug (unminified) | 42,608,867 | 40.63 |
+  | **release (R8 + resource shrinking)** | **26,983,506** | **25.73** |
+
+  Inside the release APK: the dictionary asset is **24,749,276 B (23.60 MiB)**
+  deflated, and **everything else is 2,198,181 B (2.10 MiB)** — Compose, Hilt,
+  Room, Navigation, DataStore and three native libraries, after R8.
+
+  **This section previously estimated 4–8 MiB of framework and a 28–32 MiB
+  APK. Both were too high**; R8 is considerably more effective than assumed.
+  The real figure is 25.73 MiB, of which 92% is the dictionary.
 - **First run must extract.** SQLite cannot open a deflated asset in place, so
   the 64.69 MiB file is streamed to app-private storage.
 - **Peak transient cost ≈ APK + 64.69 MiB ≈ 93–100 MiB.** Steady state is the

@@ -53,6 +53,7 @@ Phase 1: PDF parsing — DONE
 Phase 2: Database verification + cleanup — DONE
 
 **Phase 3: Android foundation (Room, Hilt, Navigation) ← YOU ARE HERE**
+**Gate 0 is COMPLETE.** The project builds: `./gradlew :app:assembleDebug`.
 
 ### Current DB state (validated, `validate_db.py` exits 0)
 58,793 entries (32,224 Langenscheidt + 26,569 PONS)
@@ -74,7 +75,8 @@ its Gate 0.
    installed (alongside `android-37.0`). Note `cmdline-tools` is absent, so
    `sdkmanager` is unavailable; add SDK components through the Studio GUI.
    `build-tools` has only `36.0.0`.
-2. ~~Install/choose a JDK.~~ **DONE — nothing installed.** There was no system
+2. ~~Install/choose a JDK.~~ **DONE — nothing installed, and AGP ACCEPTS
+   JDK 25 (verified 2026-09-19 by an actual build, not a sync).** There was no system
    Java (`/usr/bin/java` is the macOS stub, and
    `/Library/Java/JavaVirtualMachines` was empty), but Studio's bundled
    OpenJDK **25.0.3** compiles and runs fine; it was simply invisible to the
@@ -82,10 +84,10 @@ its Gate 0.
    and `platform-tools` on `PATH`; original backed up to `~/.zshrc.bak`.
    Verified in a fresh interactive zsh: `java -version` → 25.0.3,
    `adb version` → 1.0.41.
-   **Still open:** whether AGP accepts JDK 25. Untestable until the first
-   Gradle sync (`~/.gradle` does not exist — Gradle has never run here).
-   Fallback if it objects: `brew install --cask temurin@21` (Homebrew 7.0.2
-   is present) and point Studio's Gradle JDK at it.
+   **RESOLVED.** `:app:assembleDebug` and `:app:assembleRelease` both
+   succeed on Gradle 9.7.1 with Studio's JDK 25.0.3. Temurin 21 is NOT needed.
+   Gradle's own compatibility table confirms JDK 25 requires Gradle >= 9.1.0,
+   which 9.7.1 satisfies.
 3. ~~**Room/FTS5 spike**~~ — **the FTS5 half is CLOSED, 2026-09-19.**
    `androidx.sqlite:sqlite-bundled-android:2.7.1` was downloaded from Google
    Maven and its `jni/arm64-v8a/libsqliteJni.so` inspected: the embedded
@@ -270,6 +272,59 @@ Langenscheidt-only figures and reported two false regressions once PONS ran.
 `phase2_cleanup.py` — idempotent, `--restart` / `--revert`, **never deletes**.
 Re-run it after any parser round; it re-emits separable-verb forms, re-applies
 `is_suppressed` and re-indexes FTS.
+
+## The Android build (Gate 0.3 — CLOSED 2026-09-19)
+
+`./gradlew :app:assembleDebug` — green. Run it with Studio's JDK:
+`export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`
+
+**The toolchain matrix was found by building, not by reading docs.** Every line
+below was an observed build failure. Full detail at the top of
+`gradle/libs.versions.toml`; the short version:
+
+- **AGP 8.x needs Gradle <= 9.5** — it uses `InternalProblems`, removed in
+  Gradle 9.6.0.
+- **Hilt 2.60.1 needs AGP >= 9.0.0** — so AGP 8 is ruled out entirely.
+- **AGP 9 + the kotlin-android plugin is rejected** (`android.newDsl=true` is
+  the default). The escapes are `builtInKotlin=true` or `newDsl=false`, and the
+  latter is explicitly temporary, removed in AGP 10.
+- **AGP 9's built-in Kotlin cannot run KSP 2.2.x**, and Room and Hilt are both
+  KSP processors.
+- **KSP 2.3.x (decoupled semver) DOES work with AGP 9's built-in Kotlin.**
+
+So the only combination with no deprecated bypass is **AGP 9.4.1 + built-in
+Kotlin (no kotlin-android plugin in `:app`) + KSP 2.3.12 + Hilt 2.60.1 +
+Gradle 9.7.1 + JDK 25**. An earlier attempt pinned Kotlin 2.2.21 / KSP
+2.2.21-2.0.5 as the "safe" choice; that was exactly backwards.
+
+**compileSdk is 37, targetSdk stays 35.** Current AndroidX (core-ktx 1.18.0,
+activity-compose 1.13.0, Compose BOM 2026.09.00) refuses to be consumed below
+compileSdk 36. `android-36` is not installed and `cmdline-tools` is absent, so
+`android-37.0` — a stable base SDK, Android 17, not a preview — is both the
+available and the correct choice. compileSdk and targetSdk move independently.
+
+### Measured APK sizes (built, not estimated)
+| Variant | Bytes | MiB |
+|---|---|---|
+| debug (unminified, applicationId `...deen.debug`) | 42,608,867 | 40.63 |
+| **release (R8 + resource shrinking, unsigned)** | **26,983,506** | **25.73** |
+
+Inside the release APK: dictionary asset **24,749,276 B (23.60 MiB)** deflated,
+**everything else 2,198,181 B (2.10 MiB)** — Compose, Hilt, Room, Navigation,
+DataStore and three native libraries after R8. The plan had estimated 4-8 MiB
+of framework; R8 is far more effective than that.
+
+`lib/arm64-v8a/libsqliteJni.so` is in the APK at 1,281,456 bytes — bundled
+SQLite 3.50.1 with FTS5. Only `arm64-v8a` is packaged.
+
+The release APK is named `app-release-unsigned.apk` and will not install. That
+is deliberate: no keystore is configured, and silently falling back to the
+debug certificate is how the signature-mismatch trap gets set. See the keytool
+command at the bottom of `app/build.gradle.kts`.
+
+**Debug installs as a separate app** (`applicationIdSuffix = ".debug"`), so a
+debug build can never force an uninstall of the release build and take
+`userdata.db` with it.
 
 ## Android packaging notes (Room itself still UNVERIFIED)
 - **Measured 2026-09-16**, not estimated. `dictionary.db` as it sits:

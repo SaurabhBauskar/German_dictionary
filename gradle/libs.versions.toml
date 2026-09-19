@@ -1,36 +1,52 @@
 # Version catalog — the single place versions are declared.
 #
-# All 18 versions below, and all 7 plugin markers, were confirmed resolvable on
-# Google Maven / Maven Central / the Gradle Plugin Portal on 2026-09-19.
-# What is NOT confirmed is that they are mutually compatible, or that AGP 9.4.1
-# accepts JDK 25; the first Gradle sync is the test (Gate 0.3 in
-# docs/PLAN-phases-3-8.md).
+# THIS STACK WAS ARRIVED AT EMPIRICALLY, on 2026-09-19, by running the build.
+# An earlier version of this file pinned Kotlin 2.2.21 / KSP 2.2.21-2.0.5 with
+# the reasoning that KSP's old scheme names its Kotlin version in the artifact,
+# so the pair was "compatible by construction". That reasoning was sound and
+# the conclusion was still wrong: it checked KSP-against-Kotlin and never
+# checked the plugin against AGP, which is the binding constraint.
 #
-# When bumping any of these, re-check the plugin MARKER, not just the library:
-# alias(libs.plugins.x) resolves "<id>:<id>.gradle.plugin:<version>", which is a
-# separate artifact and can be missing for a version that otherwise exists.
+# The constraint matrix, each line observed as a build failure:
 #
-# Two choices are deliberate and worth not "upgrading" casually:
+#   AGP 8.13.2  + Gradle 9.7.1   -> AGP 8.x uses InternalProblems, a Gradle
+#                                   internal API removed in Gradle 9.6.0.
+#                                   AGP 8.x therefore needs Gradle <= 9.5.
+#   AGP 8.13.2  + Hilt 2.60.1    -> "The Hilt Android Gradle plugin is only
+#                                   compatible with AGP 9.0.0 or higher."
+#                                   Hilt already requires AGP 9.
+#   AGP 9.4.1   + kotlin-android -> "not compatible with AGP's 9.0 new DSL
+#                                   (android.newDsl=true is enabled by
+#                                   default)". Escapes are builtInKotlin=true
+#                                   or newDsl=false, the latter explicitly
+#                                   temporary and removed in AGP 10.
+#   AGP 9.4.1   + KSP 2.2.21-*   -> "KSP is not compatible with Android Gradle
+#                                   Plugin's built-in Kotlin."
+#   AGP 9.4.1   + KSP 2.3.12     -> WORKS. The decoupled KSP 2.3.x line is what
+#                                   supports AGP 9's built-in Kotlin.
 #
-#  kotlin / ksp  KSP's old scheme names its Kotlin version in the artifact
-#                ("2.2.21-2.0.5" = Kotlin 2.2.21), so this pair is compatible
-#                by construction. KSP 2.3.x switched to decoupled semver and
-#                no longer states which Kotlin it supports, and Kotlin is at
-#                2.4.20. Pinning 2.2.21 trades newness for a pairing that
-#                cannot silently be wrong. AGP 9.4.1's own POM depends on
-#                KSP 2.2.10-2.0.2, i.e. the same line.
+# So: AGP 9 built-in Kotlin (NO kotlin-android plugin in :app) + KSP 2.3.x is
+# the only combination that runs Room and Hilt without a deprecated bypass.
+# Verified end to end: :app:assembleDebug and :app:assembleRelease both green
+# on Gradle 9.7.1 / JDK 25.
 #
-#  sqlite-bundled  Not optional. Verified by inspecting
-#                jni/arm64-v8a/libsqliteJni.so in the 2.7.1 AAR: it is built
-#                with ENABLE_FTS5 and is SQLite 3.50.1. This makes the device's
-#                own SQLite irrelevant and closes the project's largest
-#                technical risk at build time. Costs 0.61 MiB deflated,
-#                arm64-v8a only.
+# kotlin = 2.4.20 is still used — by the Compose compiler plugin and by
+# :core:model's kotlin-jvm plugin. It is NOT applied to :app.
+#
+# sqlite-bundled 2.7.1 is not optional: it is where FTS5 comes from. Verified
+# by inspecting jni/arm64-v8a/libsqliteJni.so — built with ENABLE_FTS5, engine
+# SQLite 3.50.1. Confirmed present in the built APK at 1,281,456 bytes.
+#
+# When bumping anything here, re-check the plugin MARKER as well as the
+# library: alias(libs.plugins.x) resolves "<id>:<id>.gradle.plugin:<version>",
+# a separate artifact that can be absent for a version that otherwise exists.
+# And re-run ./gradlew :app:assembleDebug — this matrix is not documented
+# anywhere as a whole, only discoverable by building.
 
 [versions]
 agp             = "9.4.1"
-kotlin          = "2.2.21"
-ksp             = "2.2.21-2.0.5"
+kotlin          = "2.4.20"
+ksp             = "2.3.12"
 composeBom      = "2026.09.00"
 room            = "2.8.5"
 sqlite          = "2.7.1"
@@ -85,8 +101,6 @@ sqlite-jdbc              = { group = "org.xerial",      name = "sqlite-jdbc", ve
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-android-library     = { id = "com.android.library",     version.ref = "agp" }
-kotlin-android      = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm          = { id = "org.jetbrains.kotlin.jvm",     version.ref = "kotlin" }
 kotlin-compose      = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 ksp                 = { id = "com.google.devtools.ksp",  version.ref = "ksp" }

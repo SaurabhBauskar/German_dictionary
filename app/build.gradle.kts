@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
@@ -21,7 +20,16 @@ val hasReleaseKeystore = releaseStorePath != null && rootProject.file(releaseSto
 
 android {
     namespace = "com.langenscheidt.deen"
-    compileSdk = 35
+
+    // compileSdk 37, targetSdk 35. These move independently: compileSdk is
+    // which APIs can be COMPILED against, targetSdk is which runtime behaviour
+    // the app opts in to. Current AndroidX (core-ktx 1.18.0, activity-compose
+    // 1.13.0, and the 2026.09 Compose BOM) refuses to be consumed below
+    // compileSdk 36, so 35 is no longer an option. android-37.0 is installed
+    // and is a stable base SDK (Android 17, IsBaseSdk=true, not a preview);
+    // android-36 is NOT installed and cmdline-tools is absent, so 37 is both
+    // the available choice and the correct one.
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.langenscheidt.deen"
@@ -85,15 +93,6 @@ android {
 
     buildFeatures { compose = true }
 
-    // Q6: the dictionary asset is generated output and lives in build/, not in
-    // src/. src/ stays something only a human writes to, and `clean` actually
-    // cleans.
-    sourceSets {
-        getByName("main") {
-            assets.srcDir(layout.buildDirectory.dir("generated/dictionaryAsset"))
-        }
-    }
-
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }
@@ -151,34 +150,62 @@ dependencies {
 // The dictionary asset.
 //
 // package_db.sh produces dist/dictionary.db: checkpointed, journal_mode=DELETE,
-// VACUUMed, user_version=1, verified. This task stages it into build/generated
-// so it is picked up as an asset.
+// VACUUMed, user_version=1, verified. This stages it into build/generated so it
+// ships as an asset, keeping src/ something only a human writes to.
+//
+// Wired through the Variant API rather than sourceSets.assets.srcDir(): AGP 9
+// rejects a Provider there ("You cannot add Provider instances to the Android
+// SourceSet API"), and addGeneratedSourceDirectory carries the task dependency
+// automatically, so no manual preBuild hook is needed.
 //
 // It deliberately does NOT run package_db.sh. Packaging is a separate gated
 // step that should fail loudly on its own terms, not silently inside an
-// assemble. It also warns rather than failing when the file is absent, so a
-// missing asset during Gate 0 stays distinguishable from a real build error.
+// assemble. A missing file warns rather than failing, so it stays
+// distinguishable from a real build error.
 // ---------------------------------------------------------------------------
-val packagedDb = rootProject.layout.projectDirectory.file("dist/dictionary.db")
+abstract class StageDictionaryAsset : DefaultTask() {
+    // A FileCollection, not @InputFile: it tolerates the file not existing,
+    // which is the whole point of the warn-don't-fail behaviour below.
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceFiles: ConfigurableFileCollection
 
-val stageDictionaryAsset by tasks.registering(Copy::class) {
-    description = "Stages the packaged dictionary.db as a generated asset."
-    group = "build"
-    from(packagedDb)
-    into(layout.buildDirectory.dir("generated/dictionaryAsset"))
-    onlyIf {
-        val present = packagedDb.asFile.exists()
-        if (!present) {
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val out = outputDir.get().asFile
+        out.mkdirs()
+        val dest = out.resolve("dictionary.db")
+        val src = sourceFiles.files.firstOrNull()
+        if (src == null || !src.exists()) {
             logger.warn(
-                "dictionary.db not found at ${packagedDb.asFile}. " +
-                    "Run ./package_db.sh first, or the app starts with no dictionary."
+                "dictionary.db not found in dist/. Run ./package_db.sh first, " +
+                    "or the app starts with no dictionary."
             )
+            dest.delete()
+            return
         }
-        present
+        src.copyTo(dest, overwrite = true)
     }
 }
 
-tasks.named("preBuild") { dependsOn(stageDictionaryAsset) }
+val stageDictionaryAsset = tasks.register<StageDictionaryAsset>("stageDictionaryAsset") {
+    description = "Stages the packaged dictionary.db as a generated asset."
+    group = "build"
+    sourceFiles.from(rootProject.layout.projectDirectory.file("dist/dictionary.db"))
+    outputDir.set(layout.buildDirectory.dir("generated/dictionaryAsset"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            stageDictionaryAsset,
+            StageDictionaryAsset::outputDir,
+        )
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Release signing -- run this ONCE, by hand, then fill in local.properties:
