@@ -283,8 +283,14 @@ Re-run it after any parser round; it re-emits separable-verb forms, re-applies
   `user_version = 1` during packaging to match `@Database(version = 1)`, or
   Room is expected to demand a 0→1 migration and fail.
 - **`bm25()` is only callable where the FTS5 table is the direct `FROM` source**
-  of that query block. It fails through a join plus `GROUP BY`, through a CTE,
-  and through a subquery — see ADR-002, which is why search is two steps.
+  of that query block. It fails through a join plus `GROUP BY`. It does **not**
+  fail through a bare CTE, and `WITH … AS MATERIALIZED` works even through a
+  join and a `GROUP BY` (20 grouped ranked rows, 1.74 ms) — the mechanism is
+  SQLite flattening the CTE, not CTEs as such. Corrected 2026-09-19; the
+  earlier note here and in ADR-002 said otherwise. Search is still two steps,
+  but for the reasons in ADR-002 Option D, not because one query is impossible.
+- **Packaging also sets `PRAGMA user_version = 1`.** `package_db.sh` does it;
+  `validate_db.py --shipping` fails if it is not 1.
 - **The FTS5 tokenizer folds diacritics**: `MATCH 'Läufer'` and `MATCH 'Laufer'`
   both return 20 rows. Umlaut-insensitive search is free, but `Ohr`/`Öhr` are
   indistinguishable in FTS — which interacts with the known anchor defect.

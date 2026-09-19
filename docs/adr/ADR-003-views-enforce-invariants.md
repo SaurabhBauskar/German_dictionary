@@ -1,6 +1,7 @@
 # ADR-003: Display invariants are enforced by views, not by discipline
 
-**Status:** Accepted 2026-09-16
+**Status:** Accepted 2026-09-16; **amended 2026-09-19** with a third view —
+see *Amendment* below
 **Date:** 2026-09-16
 
 ## Context
@@ -35,6 +36,46 @@ app queries views; raw tables stay available for tooling and validation.
 CREATE VIEW searchable_entries AS SELECT * FROM entries WHERE is_suppressed = 0;
 CREATE VIEW display_senses     AS SELECT * FROM senses  WHERE is_label = 0;
 ```
+
+A third view was added at implementation — see *Amendment*.
+
+## Amendment (2026-09-19, at implementation)
+
+As drafted, this ADR enumerated the two flags it knew about and covered
+`entries` and `senses`. That is not the whole exposure. **`word_forms` carries
+the same class of failure through a different door**, and a third view is
+needed:
+
+```sql
+CREATE VIEW resolvable_forms AS
+  SELECT w.* FROM word_forms w
+  JOIN entries e ON e.id = w.entry_id
+  WHERE e.is_suppressed = 0;
+```
+
+**Why.** `word_forms` is Rule 2's tap-target table: it maps an inflected form
+to the `entries.id` a tap navigates to. It references entries **by id**, so it
+never passes through `searchable_entries` at all. Measured on the 2026-09-13
+build, **972 `word_forms` rows point at suppressed entries** — meaning a reader
+tapping a word in running text could land directly on
+`ablaufenvERB B etwas läuft irgendwie ab`, a headword this ADR exists to keep
+off the screen.
+
+This is the same argument the ADR already makes, applied to a table it did not
+enumerate. `searchable_entries` filters the *search* door; `resolvable_forms`
+filters the *tap* door. Leaving one open makes the other decorative.
+
+**Cost:** none. A view is a query rewrite with no storage, and it is removable
+with a single `DROP VIEW`.
+
+**Enforcement:** `validate_db.py::check_structural` asserts at FAIL severity
+that no `resolvable_forms` row reaches a suppressed entry — so, unlike the
+original two views, this one cannot silently drift from the flag it filters.
+
+**Process note, stated plainly.** This view was implemented before the
+amendment was written, in the same session that implemented the two the ADR
+did specify. The decision to keep it was taken deliberately and is recorded
+here rather than left implicit in the schema.
 
 ## Options Considered
 
@@ -79,15 +120,24 @@ rather than by review.
 **Easier:** UI code stops carrying filter knowledge. Adding a future flag means
 changing a view, not auditing call sites.
 
-**Harder:** two names to learn. Anyone writing a query must know to prefer
-`searchable_entries` over `entries`.
+**Harder:** three names to learn. Anyone writing a query must know to prefer
+`searchable_entries` over `entries`, `display_senses` over `senses`, and
+`resolvable_forms` over `word_forms`.
 
 **To revisit:** if a screen ever legitimately needs to show suppressed entries
 (a "why is this word missing" diagnostic, say), it queries the raw table
 deliberately — which is the correct shape, since the exception is then explicit.
 
 ## Action Items
-1. [ ] Add both views to `schema.sql`
-2. [ ] Add them in `phase2_cleanup.py` so existing databases gain them
-3. [ ] Document the convention in `Claude.md`: query views, not raw tables
-4. [ ] Confirm `validate_db.py` still reads raw tables (it must, to count)
+1. [x] Add ~~both~~ all three views to `schema.sql` — done 2026-09-19
+2. [x] Add them in `phase2_cleanup.py` so existing databases gain them —
+       done 2026-09-19 via `create_views()`, which drops and recreates so an
+       edited definition takes effect on a database that already has the old one
+3. [x] Document the convention in `Claude.md`: query views, not raw tables —
+       done 2026-09-19, with the row counts (58,359 / 120,652 / 159,029)
+4. [x] Confirm `validate_db.py` still reads raw tables (it must, to count) —
+       confirmed: `check_normalization`, `check_rule2`, `check_fts` and
+       `check_baselined` all query `entries`, `senses` and `word_forms`
+       directly, which is required and correct
+5. [x] Add `resolvable_forms` and enforce it — done 2026-09-19;
+       `check_structural` fails if any tap target reaches a suppressed entry
