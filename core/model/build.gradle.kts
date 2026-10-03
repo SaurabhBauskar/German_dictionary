@@ -2,6 +2,12 @@
 // data with no Android dependency, so the tests that matter most run fastest.
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    // KSP is here for the TEST source set only, to settle one question: can
+    // Room open the packaged dictionary.db? Room 2.7+ is Kotlin Multiplatform
+    // and runs on plain JVM with androidx.sqlite's bundled driver, so its
+    // schema validation -- which is library behaviour, not device behaviour --
+    // is answerable without an emulator or a phone. See RoomSchemaSpikeTest.
+    alias(libs.plugins.ksp)
 }
 
 java {
@@ -31,6 +37,14 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    // Room, in the test configuration only: production :core:model stays pure
+    // Kotlin with no persistence dependency. Gradle module metadata resolves
+    // these to their -jvm variants automatically; sqlite-bundled-jvm ships
+    // natives/osx_arm64/libsqliteJni.dylib, so it loads on this machine.
+    testImplementation(libs.room.runtime)
+    testImplementation(libs.sqlite.bundled)
+    kspTest(libs.room.compiler)
+
     testImplementation(libs.junit)
     // Data-contract tests run against the real dictionary.db on the desktop;
     // xerial's build bundles FTS5. See PLAN section 6.2.

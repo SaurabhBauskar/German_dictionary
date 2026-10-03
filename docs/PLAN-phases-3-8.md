@@ -9,7 +9,7 @@ unblocked. See *Implementation log* below.
 | Gate 0 item | State |
 |---|---|
 | 0.1 Implement the accepted ADRs | **DONE.** `schema.sql` + `phase2_cleanup.py` now create `searchable_entries`, `display_senses`, `resolvable_forms` and `meta`. Applied to the live database; `validate_db.py` exits 0 with the new invariants as FAIL-level checks. `build_id` = `f7f73c683c87f260` |
-| 0.2 SQLite/FTS5 spike | **HALF DONE — the risk is closed.** `ENABLE_FTS5` is compiled into `androidx.sqlite:sqlite-bundled` 2.7.1. See §5.2. What remains is Room-vs-raw, which needs a Gradle project |
+| 0.2 SQLite/FTS5 spike | **DONE.** FTS5 closed by inspecting the bundled .so; the Room half closed 2026-10-03 by `RoomSchemaSpikeTest` on the JVM — no device needed. Recommendation: raw SQLite for the dictionary, Room for `userdata.db`. See "The Room decision" in `Claude.md`. Formerly:** `ENABLE_FTS5` is compiled into `androidx.sqlite:sqlite-bundled` 2.7.1. See §5.2. What remains is Room-vs-raw, which needs a Gradle project |
 | 0.3 First Gradle sync | **DONE.** `:app:assembleDebug` and `:app:assembleRelease` both green on Gradle 9.7.1 / JDK 25. **AGP accepts JDK 25** — no Temurin needed |
 | 0.4 USB debugging decision | **DONE.** USB stays on during development; sideloading remains the install mechanism. They were never alternatives |
 | (new) Toolchain matrix | Found by building, not by reading. AGP 8 needs Gradle ≤9.5; Hilt 2.60.1 needs AGP ≥9; AGP 9 rejects kotlin-android; AGP 9 built-in Kotlin needs KSP 2.3.x. See `gradle/libs.versions.toml` |

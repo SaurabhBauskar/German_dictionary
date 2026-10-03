@@ -96,9 +96,13 @@ its Gate 0.
    **SQLite 3.50.1**. Bundling therefore makes the device's own SQLite
    irrelevant, and costs **0.61 MiB** deflated for arm64-v8a alone — measured,
    not estimated.
-   **Still open:** whether Room's schema validator tolerates the undeclared FTS
-   shadow tables, and whether `@Database(version = 1)` accepts the asset. Both
-   need a Gradle project, so they are Gate 0.3 work, not a separate spike.
+   **The Room half is now CLOSED too, 2026-10-03.** It did NOT need a device:
+   Room 2.7+ is Kotlin Multiplatform and runs on plain JVM with
+   `androidx.sqlite:sqlite-bundled-jvm`, which ships
+   `natives/osx_arm64/libsqliteJni.dylib`. An earlier claim in this project
+   that the question required the phone was wrong — schema validation is
+   library behaviour, not hardware behaviour. See `RoomSchemaSpikeTest`
+   (4 tests, green) and "The Room decision" below.
 4. Phase 3 proper, then Phase 4 (`GermanWordText`).
 
 **Deployment:** the app is *installed* as a sideloaded APK — that is the
@@ -351,7 +355,71 @@ command at the bottom of `app/build.gradle.kts`.
 debug build can never force an uninstall of the release build and take
 `userdata.db` with it.
 
-## Android packaging notes (Room itself still UNVERIFIED)
+## The Room decision (spike CLOSED 2026-10-03)
+
+`Claude.md` Decision 2 said the spike should *choose* between Room and raw
+SQLite for the dictionary, not pass or fail. Here is what it found.
+`core/model/src/test/kotlin/.../RoomSchemaSpikeTest.kt` — 4 tests, green, JVM
+only, no device or emulator.
+
+**Room CAN open the packaged dictionary.** `@Database(version = 1)` accepts an
+asset whose `user_version` is 1 without demanding a migration; `COUNT(*) FROM
+entries` returns 58,793 through a Room DAO. The four undeclared FTS5 shadow
+tables are ignored — Room validates only its declared entities — and
+`entries_fts MATCH` with `bm25()` works, as do the ADR-003 views.
+
+**But it needs three concessions, and the last two are the problem:**
+
+1. **Entities must mirror SQLite's quirks, not Kotlin's instincts.** Two
+   validation failures, each found by reading Room's own expected-vs-found diff:
+   - `id` must be `Long?`, not `Long`. `id INTEGER PRIMARY KEY` is a rowid
+     alias and `PRAGMA table_info` reports it NULLABLE. A non-null Kotlin
+     primary key makes Room expect `NOT NULL` and validation fails on exactly
+     one column. Fixing it on the entity is correct — adding `NOT NULL` to the
+     column would mean recreating the table and a full 45-minute re-parse.
+   - `@ForeignKey` must be declared on `senses` and `word_forms`, because the
+     `ON DELETE CASCADE` in `schema.sql` is part of what Room validates.
+
+2. **`@SkipQueryVerification` is mandatory for the queries that matter.** Room
+   verifies every `@Query` at COMPILE time against a schema it reconstructs
+   from the declared entities — it never looks at the real file. Room has
+   `@Fts3` and `@Fts4` annotations and **no `@Fts5`**, so `entries_fts` can
+   never be an entity. `@DatabaseView` does restore verification for the views
+   and compiles — but it cannot open this database: Room's generated
+   `createAllTables()` emits `CREATE TABLE IF NOT EXISTS` and
+   `CREATE INDEX IF NOT EXISTS` but plain **`CREATE VIEW`**, so the open dies
+   with ``view `searchable_entries` already exists``. Net: search and entry
+   display, the two most important query families, run with Room's single
+   biggest safety feature switched off.
+
+3. **Room WRITES to the dictionary.** Because the asset has no
+   `room_master_table`, Room reads it as a new database, runs
+   `createAllTables()` and inserts its identity hash
+   (`INSERT OR REPLACE INTO room_master_table ... VALUES(42, '<hash>')`).
+   Measured: after one open, the file contains `room_master_table`. That
+   directly contradicts Decision 2, which calls `dictionary.db` "read-only …
+   **never written at runtime**".
+
+### Recommendation: raw SQLite for the dictionary, Room for `userdata.db` only
+
+This is Decision 2's stated fallback, and the evidence now supports it rather
+than merely permitting it:
+
+- The dictionary is **read-only**. Room's real value is migrations, write
+  codegen and observable queries. None of the three applies.
+- Room's compile-time verification is unavailable for FTS5 and unusable for
+  the views, so the complexity is paid for and the safety is not received.
+- Room mutates a file the project declares immutable.
+- `androidx.sqlite`'s bundled driver is **already shipping** for FTS5, so
+  using it directly is less machinery, not more.
+
+`userdata.db` stays Room: it is written constantly, its schema will migrate,
+and observable queries are exactly what bookmark and flashcard screens want.
+
+**Not yet written into Decision 2 — awaiting confirmation.** The spike test
+stays either way: it is the regression guard if Room is ever reconsidered.
+
+## Android packaging notes
 - **Measured 2026-09-16**, not estimated. `dictionary.db` as it sits:
   **70,471,680 B** (67.2 MiB, 17,205 pages × 4,096). After the packaging
   sequence below: **67,829,760 B** (64.69 MiB). Deflated as an APK asset:
