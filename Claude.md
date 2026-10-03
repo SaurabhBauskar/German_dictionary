@@ -12,7 +12,9 @@ Built from three monolingual German PDF dictionaries.
 | Duden Stilwörterbuch | 435 | 80MB | pdfplumber | **4 cols/page** — see note |
 
 ## Tech Stack
-Python parsing → SQLite (dictionary.db) → Android (Kotlin, Compose, Room, Hilt)
+Python parsing → SQLite (dictionary.db) → Android (Kotlin, Compose, Hilt)
+`dictionary.db` is read with raw `androidx.sqlite`; Room is used ONLY for
+`userdata.db`. See Decision 2.
 Package: com.langenscheidt.deen | Min SDK 26 | Target SDK 35
 
 ## The Three Rules That Cannot Be Broken
@@ -188,22 +190,53 @@ A second phrasing of a hard word is the whole point for a learner.
 sources, labelled. PONS sense numbering restarts at 1 within PONS — `source`
 is the separator, not the number. Never overwrite a Langenscheidt sense.
 
-**2. Two databases, not one.**
+**2. Two databases, not one — and two different access layers.**
 - `dictionary.db` — read-only, ships as an APK asset, never written at runtime.
-- `userdata.db` — small Room database for bookmarks, flashcards, history,
+  **Accessed with raw SQLite through `androidx.sqlite`'s bundled driver, NOT
+  Room** (resolved 2026-10-03; see below).
+- `userdata.db` — small **Room** database for bookmarks, flashcards, history,
   settings and progress. ~~References the dictionary by `entry_id` only.~~
   **Superseded by ADR-001:** user data references the dictionary by the stable
   key `(headword, homonym_index, source)`; `entry_id` is a nullable cache only.
   Entry ids are rowids and are reassigned on every rebuild — measured, the old
   and current builds share **zero** ids.
-*Why:* Phase 7 backup would otherwise drag 67MB of static dictionary along to
-save a few KB; a future dictionary rebuild would wipe user data; and Room would
-have to manage a file it cannot fully validate because of the contentless FTS5
-tables.
-*How to apply:* this also de-risks the Room spike. If Room rejects the FTS5
-tables, use plain SQLite for the dictionary and Room only for user data —
-both paths are fine, so the spike chooses between them rather than passing
-or failing.
+*Why two files:* Phase 7 backup would otherwise drag 67MB of static dictionary
+along to save a few KB, and a future dictionary rebuild would wipe user data.
+
+**Room-vs-raw for the dictionary: RESOLVED 2026-10-03 — raw SQLite.**
+This clause used to read "if Room rejects the FTS5 tables, use plain SQLite …
+both paths are fine, so the spike chooses between them". The spike has now run
+(`RoomSchemaSpikeTest`, 4 tests, JVM only — it needed no device) and chose raw
+SQLite. Four reasons, in order of weight:
+
+1. **Room writes to the file.** With no `room_master_table` in the asset, Room
+   reads it as a new database, runs `createAllTables()` and inserts its
+   identity hash. Measured. That breaks the first bullet above — "never written
+   at runtime" — which the whole two-file split exists to guarantee.
+2. **Room's compile-time query verification is unavailable where it matters.**
+   Room verifies every `@Query` against a schema rebuilt from declared
+   entities, never the real file. There is no `@Fts5` annotation, so
+   `entries_fts` can never be an entity, and `@DatabaseView` cannot be used
+   either (Room emits `CREATE VIEW` without `IF NOT EXISTS` and the open fails
+   on the view already present). Search and entry display would both run with
+   `@SkipQueryVerification` — Room's biggest benefit switched off exactly where
+   the queries are hardest.
+3. **Room's remaining value does not apply.** Migrations, write codegen and
+   observable queries are the reasons to use Room. The dictionary is read-only.
+4. **The bundled driver already ships** for FTS5 (0.61 MiB, arm64-v8a). Using
+   it directly is less machinery, not more.
+
+*Correction to the original reasoning:* this decision's old *Why* predicted
+that "Room would have to manage a file it cannot fully validate because of the
+contentless FTS5 tables". That prediction was wrong — Room validates only its
+declared entities and ignores the four shadow tables without complaint. The
+real obstacles were the two above, neither of which was anticipated.
+
+*How to apply:* `userdata.db` stays Room — it is written constantly, its schema
+will migrate, and observable queries are what the bookmark and flashcard
+screens want. The dictionary gets a hand-written data source over
+`androidx.sqlite`, querying the ADR-003 views. `RoomSchemaSpikeTest` stays in
+the tree as the regression guard if Room is ever reconsidered.
 
 **3. Duplicate spellings are grouped at DISPLAY time, never merged in data.**
 Search shows one row per spelling; tapping expands to each distinct meaning.
@@ -416,8 +449,8 @@ than merely permitting it:
 `userdata.db` stays Room: it is written constantly, its schema will migrate,
 and observable queries are exactly what bookmark and flashcard screens want.
 
-**Not yet written into Decision 2 — awaiting confirmation.** The spike test
-stays either way: it is the regression guard if Room is ever reconsidered.
+**Written into Decision 2 on 2026-10-03.** The spike test stays either way: it
+is the regression guard if Room is ever reconsidered.
 
 ## Android packaging notes
 - **Measured 2026-09-16**, not estimated. `dictionary.db` as it sits:

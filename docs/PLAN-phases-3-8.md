@@ -105,8 +105,12 @@ rationale without changing its decision.
 ### Phase 3 — Android foundation
 
 **Deliverables**
-- Gradle project, `com.langenscheidt.deen`, compileSdk 35, `arm64-v8a` only.
-- `DictionaryDatabase` — read-only access to the extracted asset (Room or raw, per 0.2).
+- Gradle project, `com.langenscheidt.deen`, ~~compileSdk 35~~ **compileSdk 37**
+  (current AndroidX refuses to be consumed below 36), `arm64-v8a` only. **DONE.**
+- `DictionaryDatabase` — read-only access to the extracted asset. ~~(Room or
+  raw, per 0.2)~~ **RESOLVED 2026-10-03: raw `androidx.sqlite`, not Room.** Room
+  writes `room_master_table` into the asset and cannot verify FTS5 or view
+  queries. Recorded in Decision 2.
 - `UserDatabase` — Room, `userdata.db`, stable-key schema per §3.3.
 - Asset extraction with an integrity gate and progress UI (§4.3).
 - Hilt graph; Navigation Compose host with the single route type of §2.5.
@@ -257,6 +261,18 @@ through the GUI.
 ## 2. Architecture and system design
 
 ### 2.1 Module boundaries
+
+> **SUPERSEDED 2026-09-19.** The five-module layout below was built and then
+> collapsed to **`:app` + `:core:model`**. Three of the four core modules had no
+> benefit that survived scrutiny: the justification given here is that
+> `:core:ui` compiles without `:app`, but Rule 1 is enforced by the `GermanText`
+> value class, which works inside a single module — the boundary was never what
+> made it structural. They contained 0 Kotlin files.
+>
+> `:core:model` was kept for a reason that does hold: it is pure Kotlin/JVM, so
+> the `normalizeHeadword` parity tests and the data-contract tests run with no
+> Android toolchain at all. Split further when there is code that justifies a
+> seam. Original text kept below for the record.
 
 ```
 :app         Compose screens, navigation, DI wiring
@@ -918,16 +934,16 @@ happens they must run **strictly in sequence** — `Claude.md`'s cascade rule me
 `entries` cascades `ON DELETE` to senses, word_forms, relations and phrases, so
 parallelising them would destroy enrichment. **Never delegate them concurrently.**
 
-`android-developer` needs three edits before its first Phase 3 task:
+`android-developer` needed three edits before its first Phase 3 task.
+**All three were applied on 2026-10-03.**
 
-1. It says **"Room 2.6+ (FTS5)"**. Premature on two counts: Gate 0.2 decides
-   whether the dictionary is Room at all, and current Room stable is **2.8.5**
-   (verified on Google Maven). Reword to "Room for `userdata.db`; dictionary
-   access decided by the Gate 0.2 spike".
-2. It says **"Android 14"**. The S25 Ultra's OS version is `[unverified — no
-   device attached]`; it shipped later than Android 14. Do not encode a guess —
-   surface `Build.VERSION.RELEASE` on the Diagnostics screen and correct the
-   agent from the measurement.
+1. ~~It says **"Room 2.6+ (FTS5)"**.~~ **DONE.** Doubly wrong by the end: Room
+   is not used for the dictionary at all, and Room has no FTS5 support in any
+   version (`@Fts3` and `@Fts4` only). Replaced with the resolved data-layer
+   policy plus the verified build matrix.
+2. ~~It says **"Android 14"**.~~ **DONE.** The version claim is removed; the
+   agent is told to surface `Build.VERSION` on the Diagnostics screen rather
+   than assume one. Still `[unverified — no device attached]`.
 3. It carries **no key policy**. Add verbatim: *user data references the
    dictionary by `(headword, homonym_index, source)`; `entry_id` is a nullable
    cache only, invalidated when `meta.build_id` changes.* Without this line an
