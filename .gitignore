@@ -50,3 +50,7 @@ dist/
 # IDE
 .idea/
 *.iml
+# Eclipse/JDT output convention (bin/main, bin/test). A Kotlin language server
+# writes copies of the sources here; they are byte-identical duplicates and
+# nothing in the Gradle build references them.
+bin/
