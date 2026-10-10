@@ -106,6 +106,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core:model"))
+    implementation(project(":core:dictionary"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

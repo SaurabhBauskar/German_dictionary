@@ -38,3 +38,6 @@ rootProject.name = "GermanDictionary"
 
 include(":app")
 include(":core:model")
+// Read-only dictionary data source. Split out because its tests run on the
+// JVM against the real packaged database - see its build file.
+include(":core:dictionary")

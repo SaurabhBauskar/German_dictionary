@@ -336,6 +336,19 @@ effective and free.
 
 ### 2.4 Rule 2 — one resolver, ranked, never a single answer
 
+> **CORRECTED 2026-10-10 by implementing it.** Ranking rule 1 below — "exact
+> `headword_norm == token` before any inflected form" — is wrong. `lief`,
+> `ging`, `gelaufen` and `läuft` are Langenscheidt cross-reference stubs whose
+> whole content is *"Präteritum … → laufen"*; that rule lands the tap on the
+> stub. The implemented order is: **(1) the token's capitalisation matches the
+> stored form's** (German capitalises nouns, normalization discards it — this
+> picks `Ehe` over `ehe`), **(2) core vocabulary**, (3) headword before
+> inflection before variant, (4) shorter headword, (5) Langenscheidt first.
+> Core vocabulary is what moves the stubs down. A further rule demoting
+> no-POS headword matches was built and removed after measuring it: +96 / −326
+> lookups. See `DictionaryDataSource.resolve` for the evidence. Original text
+> below for the record.
+
 `WordResolver.resolve(token: String): List<Candidate>` — the return type is a
 list, never `Entry?`. Making it a list is the structural part: a signature that
 cannot return one answer cannot pretend the 82-way `ging` case is unambiguous.

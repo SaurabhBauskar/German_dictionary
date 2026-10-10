@@ -165,6 +165,15 @@ Build the on-screen Diagnostics page anyway, for when the cable is not around.
   deliberately left: joining across a coordinator would turn
   `Gewürz- und Heilpflanze` into `Gewürzund`, and `schwarz- weiß` has a real
   hyphen. Under-fixing is the correct direction here.
+- **689 misattributed genitives/plurals** (found 2026-10-10): lowercase-headword
+  entries carrying a CAPITALISED genitive or plural — the conjunction `ehe`
+  owns the genitive `Ehe`, the verb `abkommen` owns `Abkommens`. The parser
+  attached the following noun's grammar block to the preceding lowercase
+  homograph. Harmless for lookup (the noun entry still has its own forms), but
+  it misled an early version of the resolver and will mislead any rule that
+  trusts `form_type`. Fixable by transformation in `phase2_cleanup.py`.
+  Detect with: `form_type IN ('genitive','plural')` on a lowercase headword
+  with a capitalised `form`.
 - `gut` and `Gut` both received the same 167 Duden phrases — Duden does not
   distinguish them and the parser attaches to both rather than guessing.
 
@@ -251,6 +260,12 @@ true overlap — merging would delete real meanings to fix a display problem.
 Plain `MATCH 'Haus'` does NOT return `Haus` — the definitions column drowns it.
 Fix is query-level, no schema change:
 `ORDER BY bm25(entries_fts, 20.0, 20.0, 1.0)` — verified to put `Haus` first.
+*Limit found 2026-10-10:* the weights hold for EXACT-term queries only. Under
+the prefix query search-as-you-type actually sends (`"haus"*`), bm25 does not
+put `Haus` in its top 6, nor `Tisch` for `"tisch"*` — so no re-ranking of its
+output can recover the headword. `DictionaryDataSource.search` therefore runs
+an indexed headword-prefix lane FIRST and uses FTS only for definition matches.
+The weights are kept for that FTS lane; this decision is extended, not reversed.
 
 ## schema.sql drift — FIXED 2026-09-19
 `schema.sql` now declares `is_suppressed`, `is_label` and `is_true_homonym`,
@@ -299,7 +314,19 @@ deflated (23.46 MiB)** — the APK asset cost.
 be run against the packaged copy rather than the working database.
 
 ## Tests
-Two tiers so far, both JVM, neither needing a device:
+All JVM, none needing a device. `./gradlew test` — **40 tests**.
+
+`./gradlew :core:dictionary:test` — 16 tests against the PACKAGED
+`dist/dictionary.db` (what ships), through the real `DictionaryDataSource`:
+all 10 RULE2_GOLDEN forms at **rank 1** (stronger than `validate_db.py`, which
+checks membership) both lowercase and sentence-initial; capitalisation
+choosing `Ehe` over `ehe`; prefix search putting `Haus` first; `Atlas` as one
+group of six; FTS-only matches; FTS syntax treated as inert text; and a
+SHA-256 check that using the data source never modifies the file. Four
+mutations were run against the ranking — three caught, and the fourth exposed
+a rule doing net harm, which was removed (see `DictionaryDataSource.resolve`).
+
+The `:core:model` tier:
 
 `./gradlew :core:model:test` — 20 tests. The important one is
 `NormalizeParityTest.kotlinPortReproducesEveryStoredKey`: it replays all
