@@ -46,7 +46,11 @@ import com.langenscheidt.deen.model.StableKey
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface EntryState {
@@ -65,6 +69,8 @@ sealed interface WordTap {
 class EntryViewModel @Inject constructor(
     saved: SavedStateHandle,
     private val store: DictionaryStore,
+    private val bookmarks: BookmarkDao,
+    private val diagnostics: DiagnosticsLog,
 ) : ViewModel() {
     private val key = StableKey(
         headword = checkNotNull(saved["headword"]),
@@ -74,6 +80,12 @@ class EntryViewModel @Inject constructor(
 
     private val _state = MutableStateFlow<EntryState>(EntryState.Loading)
     val state: StateFlow<EntryState> = _state
+
+    /** Null until known, so the button never shows the wrong state first. Stays null if it cannot be read. */
+    val isSaved: StateFlow<Boolean?> = bookmarks.isSaved(key.headword, key.homonymIndex, key.source.dbValue)
+        .map<Boolean, Boolean?> { it }
+        .catch { diagnostics.error("bookmarks could not be read", it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     var wordTap by mutableStateOf<WordTap?>(null)
         private set
@@ -99,6 +111,15 @@ class EntryViewModel @Inject constructor(
         }
     }
 
+    fun setSaved(entry: Entry, saved: Boolean) {
+        viewModelScope.launch {
+            diagnostics.savingUserData {
+                if (saved) bookmarks.add(Bookmark.of(entry))
+                else bookmarks.remove(key.headword, key.homonymIndex, key.source.dbValue)
+            }?.let { wordTap = WordTap.Message(it) }
+        }
+    }
+
     fun clearWordTap() {
         wordTap = null
     }
@@ -112,12 +133,23 @@ fun EntryScreen(
     viewModel: EntryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isSaved by viewModel.isSaved.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val onWord = { word: String -> viewModel.onWord(word, onEntry) }
 
     Scaffold(
         topBar = {
-            TopAppBar(title = {}, navigationIcon = { TextButton(onClick = onBack) { Text("Back") } })
+            TopAppBar(
+                title = {},
+                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                actions = {
+                    val entry = (state as? EntryState.Loaded)?.entry
+                    val saved = isSaved
+                    if (entry != null && saved != null) {
+                        TextButton(onClick = { viewModel.setSaved(entry, !saved) }) { Text(if (saved) "★ Saved" else "☆ Save") }
+                    }
+                },
+            )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->

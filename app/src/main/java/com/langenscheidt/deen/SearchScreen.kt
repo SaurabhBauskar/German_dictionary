@@ -49,6 +49,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -66,6 +67,7 @@ data class SearchResults(val query: String, val groups: List<List<EntryPreview>>
 class SearchViewModel @Inject constructor(
     private val saved: SavedStateHandle,
     private val store: DictionaryStore,
+    bookmarks: BookmarkDao,
     private val diagnostics: DiagnosticsLog,
 ) : ViewModel() {
     val dictionary: StateFlow<DictionaryState> = store.state
@@ -87,6 +89,23 @@ class SearchViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /**
+     * Set while a dictionary update has left saved words unresolved. ADR-001.
+     * A problem with bookmarks must never stop a lookup, so it is only logged.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val bookmarksNotice: StateFlow<String?> = bookmarks.all()
+        .mapLatest { all ->
+            val changed = store.query { ds -> all.count { ds.entry(it.key) == null } }
+            if (changed == 0) null
+            else "The dictionary was updated. $changed of ${all.size} saved words need your attention. Tap to see them."
+        }
+        .catch {
+            diagnostics.error("bookmarks could not be checked", it)
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     fun onQueryChange(value: String) {
         query = value
         saved["query"] = value
@@ -103,28 +122,36 @@ class SearchViewModel @Inject constructor(
 @Composable
 fun SearchScreen(
     onEntry: (StableKey) -> Unit,
+    onBookmarks: () -> Unit,
     onDiagnostics: () -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val dictionary by viewModel.dictionary.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
+    val bookmarksNotice by viewModel.bookmarksNotice.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     LaunchedEffect(Unit) { viewModel.refreshCrashReport() }
+    val openBookmarks = {
+        focus.clearFocus()
+        onBookmarks()
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Wörterbuch") },
-                actions = { TextButton(onClick = onDiagnostics) { Text("Diagnostics") } },
+                title = { Text("Wörterbuch", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                actions = {
+                    TextButton(onClick = openBookmarks) { Text("Bookmarks") }
+                    TextButton(onClick = onDiagnostics) { Text("Diagnostics") }
+                },
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             if (viewModel.hasCrashReport) {
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable(onClick = onDiagnostics)) {
-                    Text("The app crashed last time. Tap to see the report.", Modifier.padding(16.dp))
-                }
+                Notice("The app crashed last time. Tap to see the report.", onDiagnostics)
             }
+            bookmarksNotice?.let { Notice(it, openBookmarks) }
             when (val state = dictionary) {
                 is DictionaryState.Preparing -> state.progress?.let { Preparing(it) }
                 is DictionaryState.Failed -> Failed(state.message, viewModel::retry)
@@ -159,6 +186,12 @@ fun SearchScreen(
         }
     }
 }
+
+@Composable
+private fun Notice(text: String, onClick: () -> Unit) =
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable(onClick = onClick)) {
+        Text(text, Modifier.padding(16.dp))
+    }
 
 @Composable
 private fun Preparing(progress: Float) = Column(
@@ -208,12 +241,18 @@ private fun Results(results: SearchResults, onEntry: (StableKey) -> Unit) {
 
 /** A whole row is one tap target here, so its German is deliberately not split into words. */
 @Composable
-fun EntryRow(preview: EntryPreview, modifier: Modifier = Modifier, onClick: () -> Unit) = ListItem(
+fun EntryRow(
+    preview: EntryPreview,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) = ListItem(
     headlineContent = { Text(preview.entry.headword.raw) },
     overlineContent = grammarLine(preview.entry).takeIf { it.isNotEmpty() }?.let { { Text(it) } },
     supportingContent = preview.definition?.let {
         { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     },
+    trailingContent = trailing,
     modifier = modifier.clickable(onClick = onClick),
 )
 

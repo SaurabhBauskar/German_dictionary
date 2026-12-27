@@ -98,6 +98,21 @@ class DictionaryDataSource private constructor(
         }
     }
 
+    /**
+     * Every entry with this exact spelling, Langenscheidt first. For a saved
+     * [StableKey] that [entry] no longer finds: a rebuild that renumbers a
+     * homonym or repairs capitalisation keeps headword_norm. ADR-001.
+     */
+    fun entriesSpelled(headwordNorm: String): List<Entry> = synchronized(lock) {
+        conn.prepare(
+            "SELECT $ENTRY_COLUMNS FROM searchable_entries e WHERE e.headword_norm = ?" +
+                " ORDER BY CASE e.source WHEN 'langenscheidt' THEN 0 ELSE 1 END, e.homonym_index, e.id"
+        ).use { st ->
+            st.bindText(1, headwordNorm)
+            buildList { while (st.step()) add(st.readEntry()) }
+        }
+    }
+
     /** Null for an unknown id AND for a suppressed one: the view hides it. */
     fun entry(id: Long): Entry? = synchronized(lock) {
         conn.prepare("SELECT $ENTRY_COLUMNS FROM searchable_entries e WHERE e.id = ?").use { st ->

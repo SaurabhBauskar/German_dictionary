@@ -105,6 +105,10 @@ kotlin {
     }
 }
 
+// Room writes userdata.db's schema here, one file per version. Commit them: a
+// future migration is tested against the version phones actually have.
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:dictionary"))
