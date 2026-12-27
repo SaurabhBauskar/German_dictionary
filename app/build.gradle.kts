@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -186,9 +187,24 @@ abstract class StageDictionaryAsset : DefaultTask() {
                     "or the app starts with no dictionary."
             )
             dest.delete()
+            out.resolve("dictionary.sha256").delete()
             return
         }
         src.copyTo(dest, overwrite = true)
+
+        // "<sha256> <bytes>", read by DictionaryManifest. It lets the app verify
+        // its copy, and notice a new dictionary, without unpacking the asset.
+        val digest = MessageDigest.getInstance("SHA-256")
+        dest.inputStream().use { input ->
+            val buffer = ByteArray(1 shl 16)
+            var n = input.read(buffer)
+            while (n >= 0) {
+                digest.update(buffer, 0, n)
+                n = input.read(buffer)
+            }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it) }
+        out.resolve("dictionary.sha256").writeText("$sha ${dest.length()}")
     }
 }
 

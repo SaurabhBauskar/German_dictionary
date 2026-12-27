@@ -251,4 +251,58 @@ class DictionaryDataSourceTest {
         }
         assertEquals("the dictionary file changed", before, digest())
     }
+
+    // -- the first working lookup -----------------------------------------
+
+    @Test
+    fun typingAnInflectedFormFindsItsHeadword() {
+        for ((form, headword) in golden) {
+            val top = ds.search(form, 20).take(4).map { it.headwordNorm }
+            assertTrue("$form -> $headword missing from $top", normalizeHeadword(headword) in top)
+        }
+    }
+
+    @Test
+    fun entryByStableKeyRoundTrips() {
+        val entry = ds.resolve("laufen").first()
+        assertEquals(entry, ds.entry(entry.key))
+        assertNull(ds.entry(entry.key.copy(homonymIndex = 999)))
+    }
+
+    @Test
+    fun infoMatchesThePackagedFile() {
+        val info = ds.info()
+        assertTrue(info.hasFts5)
+        assertEquals(scalarLong("SELECT COUNT(*) FROM entries"), info.totalEntries)
+        assertEquals(scalarLong("SELECT COUNT(*) FROM searchable_entries"), info.searchableEntries)
+    }
+
+    // -- idioms, phrases, synonyms ----------------------------------------
+
+    private fun extrasOf(word: String) = ds.extras(ds.resolve(word).first().id)
+
+    @Test
+    fun extrasHoldEachKindSeparately() {
+        val laufen = extrasOf("laufen")
+        val idiom = laufen.idioms.single { it.text.raw == "etwas ist gelaufen" }
+        assertEquals("etwas ist vorbei, abgeschlossen, nicht mehr zu ändern", idiom.meaning?.raw)
+        assertTrue(laufen.patterns.any { it.text.raw == "jmdm. läuft die Nase" })
+        assertTrue(laufen.collocations.any { it.text.raw == "der Motor läuft ruhig, rauh, laut, nicht einwandfrei, nicht sauber (ugs.), auf vollen Touren, mit halber Kraft" })
+
+        assertTrue("fast" in extrasOf("bald").synonyms.map { it.raw })
+        assertEquals(listOf("Einzelhandel"), extrasOf("Großhandel").antonyms.map { it.raw })
+        // Stored as "nahe1" and "nahe2".
+        assertEquals(1, extrasOf("fern").antonyms.count { it.raw.startsWith("nahe") })
+    }
+
+    /** The screen's section headings name the book, which is only honest while this holds. */
+    @Test
+    fun everyKindOfExtraComesFromTheBookItsHeadingNames() {
+        assertEquals(0, scalarLong("SELECT COUNT(*) FROM phrases WHERE source <> CASE phrase_type WHEN 'valency' THEN 'pons' ELSE 'duden' END"))
+        assertEquals(0, scalarLong("SELECT COUNT(*) FROM phrases WHERE phrase_type NOT IN ('idiom', 'collocation', 'valency')"))
+        assertEquals(0, scalarLong("SELECT COUNT(*) FROM relations WHERE source <> 'pons' OR relation_type NOT IN ('synonym', 'antonym')"))
+    }
+
+    @Test
+    fun anEntryWithoutExtrasIsEmpty() = assertTrue(ds.extras(-1).isEmpty)
 }

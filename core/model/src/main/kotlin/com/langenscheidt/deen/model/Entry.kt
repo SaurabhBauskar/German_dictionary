@@ -59,3 +59,18 @@ data class Sense(
     val usageLabel: String?,
     val source: Source,
 )
+
+/** An idiom, collocation or sentence pattern. Only idioms carry a [meaning]. */
+data class Phrase(val text: GermanText, val meaning: GermanText?)
+
+/** Everything an entry has besides its senses. Any list may be empty. */
+data class EntryExtras(
+    val synonyms: List<GermanText>,
+    val antonyms: List<GermanText>,
+    val idioms: List<Phrase>,
+    /** Valency frames such as "jmd. merkt etwas an". */
+    val patterns: List<Phrase>,
+    val collocations: List<Phrase>,
+) {
+    val isEmpty get() = listOf(synonyms, antonyms, idioms, patterns, collocations).all { it.isEmpty() }
+}

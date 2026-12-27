@@ -5,7 +5,9 @@ import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.driver.bundled.SQLITE_OPEN_READONLY
 import com.langenscheidt.deen.model.Entry
+import com.langenscheidt.deen.model.EntryExtras
 import com.langenscheidt.deen.model.GermanText
+import com.langenscheidt.deen.model.Phrase
 import com.langenscheidt.deen.model.Sense
 import com.langenscheidt.deen.model.Source
 import com.langenscheidt.deen.model.StableKey
@@ -13,6 +15,15 @@ import com.langenscheidt.deen.model.normalizeHeadword
 
 /** One search row: a spelling, expanding to each distinct entry. Decision 3. */
 data class SearchGroup(val headwordNorm: String, val entries: List<Entry>)
+
+/** Facts about the open file, for the Diagnostics screen. */
+data class DictionaryInfo(
+    val sqliteVersion: String,
+    val hasFts5: Boolean,
+    val buildId: String,
+    val totalEntries: Long,
+    val searchableEntries: Long,
+)
 
 /**
  * Read-only access to dictionary.db over raw androidx.sqlite. Decision 2.
@@ -45,14 +56,46 @@ class DictionaryDataSource private constructor(
         /** Search over-fetches before grouping collapses rows. ADR-002. */
         private const val OVER_FETCH = 3
 
+        /** Spellings an inflected query may pull in: "ging" reaches 82 entries. */
+        private const val MAX_INFLECTED_SPELLINGS = 3
+
         private val FTS_TOKEN = Regex("[\\p{L}\\p{N}]+")
+
+        /** PONS prints relation targets as "nahe1", "nahe2": a homonym number, not text. */
+        private val HOMONYM_NUMBER = Regex("(?<=\\p{L})\\d+$")
     }
 
     private val lock = Any()
 
     override fun close() = synchronized(lock) { conn.close() }
 
+    fun info(): DictionaryInfo = synchronized(lock) {
+        fun <T> one(sql: String, read: (SQLiteStatement) -> T): T =
+            conn.prepare(sql).use { st -> check(st.step()) { sql }; read(st) }
+        DictionaryInfo(
+            sqliteVersion = one("SELECT sqlite_version()") { it.getText(0) },
+            hasFts5 = one("SELECT sqlite_compileoption_used('ENABLE_FTS5')") { it.getInt(0) != 0 },
+            buildId = one("SELECT value FROM meta WHERE key = 'build_id'") { it.getText(0) },
+            // The raw table on purpose: this is the one count that must see suppressed rows.
+            totalEntries = one("SELECT COUNT(*) FROM entries") { it.getLong(0) },
+            searchableEntries = one("SELECT COUNT(*) FROM searchable_entries") { it.getLong(0) },
+        )
+    }
+
     // -- entries and senses ------------------------------------------------
+
+    /** By durable reference, ADR-001. Null when this build has no such visible entry. */
+    fun entry(key: StableKey): Entry? = synchronized(lock) {
+        conn.prepare(
+            "SELECT $ENTRY_COLUMNS FROM searchable_entries e" +
+                " WHERE e.headword = ? AND e.homonym_index = ? AND e.source = ?"
+        ).use { st ->
+            st.bindText(1, key.headword)
+            st.bindLong(2, key.homonymIndex.toLong())
+            st.bindText(3, key.source.dbValue)
+            if (st.step()) st.readEntry() else null
+        }
+    }
 
     /** Null for an unknown id AND for a suppressed one: the view hides it. */
     fun entry(id: Long): Entry? = synchronized(lock) {
@@ -89,6 +132,44 @@ class DictionaryDataSource private constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Synonyms, antonyms, idioms, sentence patterns and collocations, in book
+     * order. Call it only with the id of a visible entry: there is no view here
+     * to hide a suppressed one.
+     *
+     * phrases.sense_context is NOT read. parse_duden.py labels the last
+     * collocation of each sense with the NEXT sense, so "ein Schauder lief ihm
+     * über die Haut" claims to mean "wird gespielt, gezeigt". Fix the parser
+     * before grouping collocations by it.
+     */
+    fun extras(entryId: Long): EntryExtras = synchronized(lock) {
+        val relations = conn.prepare(
+            "SELECT relation_type, target_word FROM relations WHERE entry_id = ? ORDER BY id"
+        ).use { st ->
+            st.bindLong(1, entryId)
+            buildList { while (st.step()) add(st.getText(0) to GermanText(st.getText(1).replace(HOMONYM_NUMBER, ""))) }
+        }.distinct().groupBy({ it.first }, { it.second })
+
+        val phrases = conn.prepare(
+            "SELECT phrase_type, text, meaning FROM phrases WHERE entry_id = ? ORDER BY id"
+        ).use { st ->
+            st.bindLong(1, entryId)
+            buildList {
+                while (st.step()) {
+                    add(st.getText(0) to Phrase(GermanText(st.getText(1)), st.textOrNull(2)?.let(::GermanText)))
+                }
+            }
+        }.distinct().groupBy({ it.first }, { it.second })
+
+        EntryExtras(
+            synonyms = relations["synonym"].orEmpty(),
+            antonyms = relations["antonym"].orEmpty(),
+            idioms = phrases["idiom"].orEmpty(),
+            patterns = phrases["valency"].orEmpty(),
+            collocations = phrases["collocation"].orEmpty(),
+        )
     }
 
     // -- Rule 2: tapped word -> entries -----------------------------------
@@ -169,12 +250,17 @@ class DictionaryDataSource private constructor(
     // -- search ------------------------------------------------------------
 
     /**
-     * Search-as-you-type, grouped by spelling. Two lanes, merged in Kotlin.
+     * Search-as-you-type, grouped by spelling. Four lanes, merged in Kotlin:
+     * exact headword, then inflected forms, then headword prefixes, then text.
      *
      * Headword lane: an indexed range scan on headword_norm, exact match
      * first. It exists because Decision 4's bm25 weights do not survive the
      * PREFIX query search-as-you-type needs: under "haus"* bm25 does not put
      * Haus in its top 6, so no re-ranking of its output could recover it.
+     *
+     * Inflection lane: typing "lief" must find laufen just as tapping it does,
+     * so [resolve]'s best few spellings follow the exact headword. Only a few,
+     * because someone typing "lief" may also be on the way to "liefern".
      *
      * FTS lane: entries_fts ranked by weighted bm25, for words that appear
      * only in definitions. It runs as its own query, never joined or grouped,
@@ -183,13 +269,23 @@ class DictionaryDataSource private constructor(
      */
     fun search(query: String, limit: Int): List<SearchGroup> = synchronized(lock) {
         val ranked = LinkedHashMap<Long, Entry>()
-        headwordLane(normalizeHeadword(query), limit * OVER_FETCH).forEach { ranked.putIfAbsent(it.id, it) }
+        val key = normalizeHeadword(query)
+        val (exact, prefixed) = headwordLane(key, limit * OVER_FETCH).partition { it.headwordNorm == key }
+        exact.forEach { ranked.putIfAbsent(it.id, it) }
+        inflectionLane(query, key).forEach { ranked.putIfAbsent(it.id, it) }
+        prefixed.forEach { ranked.putIfAbsent(it.id, it) }
         ftsLane(query, limit * OVER_FETCH).forEach { ranked.putIfAbsent(it.id, it) }
 
         ranked.values
             .groupBy { it.headwordNorm } // LinkedHashMap underneath: rank order is kept
             .map { (norm, entries) -> SearchGroup(norm, entries) }
             .take(limit)
+    }
+
+    private fun inflectionLane(query: String, key: String): List<Entry> {
+        val matches = resolve(query).filter { it.headwordNorm != key }
+        val spellings = matches.map { it.headwordNorm }.distinct().take(MAX_INFLECTED_SPELLINGS).toSet()
+        return matches.filter { it.headwordNorm in spellings }
     }
 
     private fun headwordLane(key: String, max: Int): List<Entry> {

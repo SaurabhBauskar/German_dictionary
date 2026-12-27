@@ -123,15 +123,16 @@ rationale without changing its decision.
 **Blocks:** everything.
 **Risks:** AGP/JDK-25 incompatibility (§1.4); Room rejecting the asset (§5.3).
 
-**Acceptance (binary)**
+**Acceptance (binary)** — ticked items were verified 2026-12-26 on the Android 17
+emulator, on the R8 release build signed with the debug key; not yet on the S25 Ultra.
 - [ ] App installs from a sideloaded release-signed APK and launches.
-- [ ] First run extracts the asset; second run does not re-extract.
-- [ ] Diagnostics shows `SELECT COUNT(*) FROM searchable_entries` = **58,359**
+- [x] First run extracts the asset; second run does not re-extract.
+- [x] Diagnostics shows `SELECT COUNT(*) FROM searchable_entries` = **58,359**
       and `SELECT COUNT(*) FROM entries` = **58,793** on device.
-- [ ] Diagnostics shows: `sqlite_version()`, whether `ENABLE_FTS5` appears in
+- [x] Diagnostics shows: `sqlite_version()`, whether `ENABLE_FTS5` appears in
       `PRAGMA compile_options`, extraction ms, free bytes, `meta.build_id`,
       `Build.VERSION.RELEASE`.
-- [ ] A deliberately thrown exception appears on Diagnostics after a restart,
+- [x] A deliberately thrown exception appears on Diagnostics after a restart,
       with its stack trace.
 
 ### Phase 4 — `GermanWordText`

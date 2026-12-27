@@ -1,5 +1,8 @@
 # German Dictionary App — Project Memory
 
+**Session start: read `README.md` first.** Its "Where we left off" and "Open points"
+say what is done and what is next. Update both at the end of every session.
+
 ## What This Is
 Personal offline German dictionary Android app for Samsung Galaxy S25 Ultra (Android 14).
 Built from three monolingual German PDF dictionaries.
@@ -55,6 +58,14 @@ Phase 1: PDF parsing — DONE
 Phase 2: Database verification + cleanup — DONE
 
 **Phase 3: Android foundation (Room, Hilt, Navigation) ← YOU ARE HERE**
+**The first working lookup runs end to end (2026-12-26, emulator only).** First
+launch copies the dictionary out of the APK, typing `lief` offers `laufen`, the
+entry opens, tapped words navigate, and Diagnostics shows facts, log and the last
+crash. Left in Phase 3: `userdata.db`, and a properly signed release on the phone.
+This slice reached into Phases 4-5 because Rule 1 leaves no way to show an entry
+without tappable words. The entry screen also shows synonyms, opposites, idioms,
+sentence patterns and phrases (`DictionaryDataSource.extras`). The search speed
+target is still unmeasured.
 **Gate 0 is COMPLETE.** The project builds: `./gradlew :app:assembleDebug`.
 
 ### Current DB state (validated, `validate_db.py` exits 0)
@@ -112,7 +123,16 @@ delivery mechanism and it does not change. **USB debugging is separate and
 stays on during development**: without it there is no logcat, no instrumented
 tests, and no on-device performance measurement, so a crash becomes
 unreportable. `adb` is already present at
-`~/Library/Android/sdk/platform-tools/adb` (37.0.1). Skip the emulator.
+`~/Library/Android/sdk/platform-tools/adb` (37.0.1).
+
+**Emulator is the development device (decided 2026-12-26; supersedes "skip the
+emulator").** The phone will not be connected during development. AVD
+`S25_Ultra_API37`: Android 17 (API 37.0, google_apis, arm64-v8a), 1080x2340 at
+450 dpi. Config asks for 2 GB RAM but the emulator allocates 4 GB; on this 8 GB
+Mac run one at a time, headless, and stop it when done:
+`~/Library/Android/sdk/emulator/emulator -avd S25_Ultra_API37 -no-window -no-audio -no-metrics`
+/ `adb emu kill`. It cannot judge S25 speed, One UI behaviour or the S Pen;
+check those on the real phone at milestones.
 Build the on-screen Diagnostics page anyway, for when the cable is not around.
 
 ### What the re-parse round fixed
@@ -152,6 +172,14 @@ Build the on-screen Diagnostics page anyway, for when the cable is not around.
 - **Residual Duden absorption 3.47%**, two known unfixed causes: headwords
   after a lost period (`; Polemik, die:`) are never generated as candidates,
   and `read_tail` rejects any tail containing a digit (17 cases).
+- **`phrases.sense_context` is off by one at every sense boundary** (found
+  2026-12-26). `extract_phrases()` in `parse_duden.py` updates `cur_def` before
+  emitting `pre`, the tail of the PREVIOUS sense, so the last collocation of each
+  sense is labelled with the next one: `laufen`'s "ein Schauder lief ihm über die
+  Haut" claims "wird gespielt, gezeigt". Up to 15,261 of 87,579 collocations in
+  5,822 entries. The phrase texts are right. The app deliberately does not read the
+  column; fix the parser before grouping phrases by sense. `phrases` has no
+  children, so this should need only the Duden step onward, not the full chain.
 - **Glued idioms**, a few hundred rows, where OCR lost the bullet and two
   idioms merged. Detectable by `)` followed by `(ugs.:)` mid-text — fixable by
   transformation, no re-parse needed.
@@ -303,6 +331,15 @@ invalidate the user's caches.
 
 Current build: **`f7f73c683c87f260`**.
 
+## The first-launch copy
+The Gradle task `stageDictionaryAsset` writes `dictionary.sha256` beside the asset.
+`DictionaryInstaller` hashes the bytes as it copies and writes its marker last. The
+marker holds the FILE hash, not `build_id`: `build_id` covers entry keys only, so a
+rebuild that only corrects definitions would otherwise never reach the phone.
+The hash replaces the plan's `quick_check` + row count gate, which it subsumes.
+Check free space BEFORE `mkdirs`: on a full disk `mkdirs` fails without a reason, and
+the log cannot be written either (found on the emulator).
+
 ## Packaging: run package_db.sh, do not do it by hand
 `./package_db.sh [OUTPUT_DIR]` (default `dist/` — **not** `build/`, which is Gradle's) validates the source, copies
 it, then checkpoints, sets `journal_mode=DELETE`, VACUUMs, sets
@@ -314,7 +351,15 @@ deflated (23.46 MiB)** — the APK asset cost.
 be run against the packaged copy rather than the working database.
 
 ## Tests
-All JVM, none needing a device. `./gradlew test` — **40 tests**.
+`./gradlew test` — **60 JVM tests**, no device. Plus **7 emulator tests**
+(`LookupTest`), including 12 taps deep, activity recreation, and unwinding every
+step. On this 8 GB Mac build first, stop Gradle, then start the emulator:
+`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, `adb install -r` both
+APKs, then `adb shell am instrument -w
+com.langenscheidt.deen.debug.test/androidx.test.runner.AndroidJUnitRunner`.
+To test the R8 build without the real key, sign a COPY of
+`app-release-unsigned.apk` with `~/.android/debug.keystore`; never install that copy
+on the phone, or the real release cannot replace it without an uninstall.
 
 `./gradlew :core:dictionary:test` — 16 tests against the PACKAGED
 `dist/dictionary.db` (what ships), through the real `DictionaryDataSource`:
