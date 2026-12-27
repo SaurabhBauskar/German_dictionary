@@ -107,6 +107,29 @@ class DictionaryDataSource private constructor(
     }
 
     /**
+     * Where a saved reference leads in THIS build. ADR-001: the exact key, else
+     * the same spelling, else null. A result whose key differs from [key] was
+     * found by spelling alone, so the caller must tell the user it moved.
+     *
+     * Among several entries of one spelling the closest wins: the headword as
+     * printed, then the same capitalisation (a saved noun should not become a
+     * verb), then the same book, then the same homonym number.
+     */
+    fun relink(key: StableKey, headwordNorm: String): Entry? = synchronized(lock) {
+        entry(key) ?: conn.prepare(
+            "SELECT $ENTRY_COLUMNS FROM searchable_entries e WHERE e.headword_norm = ?1" +
+                " ORDER BY e.headword = ?2 DESC, substr(e.headword, 1, 1) = substr(?2, 1, 1) DESC," +
+                " e.source = ?3 DESC, e.homonym_index = ?4 DESC, e.id LIMIT 1"
+        ).use { st ->
+            st.bindText(1, headwordNorm)
+            st.bindText(2, key.headword)
+            st.bindText(3, key.source.dbValue)
+            st.bindLong(4, key.homonymIndex.toLong())
+            if (st.step()) st.readEntry() else null
+        }
+    }
+
+    /**
      * Visible senses, Langenscheidt's block first and then PONS's. PONS
      * numbering restarts at 1 within its block - Decision 1 - so [Sense.source]
      * is the separator, not the number. Grammar headers are already gone:

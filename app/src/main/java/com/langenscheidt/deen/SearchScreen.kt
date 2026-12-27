@@ -49,9 +49,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /** An entry plus the start of its first definition, which is what tells homonyms apart. */
 data class EntryPreview(val entry: Entry, val definition: String?)
@@ -66,6 +68,7 @@ data class SearchResults(val query: String, val groups: List<List<EntryPreview>>
 class SearchViewModel @Inject constructor(
     private val saved: SavedStateHandle,
     private val store: DictionaryStore,
+    private val bookmarks: Bookmarks,
     private val diagnostics: DiagnosticsLog,
 ) : ViewModel() {
     val dictionary: StateFlow<DictionaryState> = store.state
@@ -87,6 +90,18 @@ class SearchViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** A problem with saved words must never stop a lookup, so it is only logged. */
+    val savedNotice: StateFlow<String?> = bookmarks.notice
+        .catch {
+            diagnostics.error("saved words could not be checked", it)
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun clearSavedNotice() {
+        viewModelScope.launch { diagnostics.guard("notice could not be cleared") { bookmarks.clearNotice() } }
+    }
+
     fun onQueryChange(value: String) {
         query = value
         saved["query"] = value
@@ -103,27 +118,37 @@ class SearchViewModel @Inject constructor(
 @Composable
 fun SearchScreen(
     onEntry: (StableKey) -> Unit,
+    onSaved: () -> Unit,
     onDiagnostics: () -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val dictionary by viewModel.dictionary.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
+    val savedNotice by viewModel.savedNotice.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     LaunchedEffect(Unit) { viewModel.refreshCrashReport() }
+    val openSaved = {
+        viewModel.clearSavedNotice() // that screen marks the same words
+        onSaved()
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Wörterbuch") },
-                actions = { TextButton(onClick = onDiagnostics) { Text("Diagnostics") } },
+                actions = {
+                    TextButton(onClick = openSaved) { Text("Saved") }
+                    TextButton(onClick = onDiagnostics) { Text("Diagnostics") }
+                },
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             if (viewModel.hasCrashReport) {
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable(onClick = onDiagnostics)) {
-                    Text("The app crashed last time. Tap to see the report.", Modifier.padding(16.dp))
-                }
+                Notice("The app crashed last time. Tap to see the report.", onDiagnostics)
+            }
+            savedNotice?.let {
+                Notice("$it Tap to see your saved words.", openSaved)
             }
             when (val state = dictionary) {
                 is DictionaryState.Preparing -> state.progress?.let { Preparing(it) }
@@ -159,6 +184,12 @@ fun SearchScreen(
         }
     }
 }
+
+@Composable
+private fun Notice(text: String, onClick: () -> Unit) =
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable(onClick = onClick)) {
+        Text(text, Modifier.padding(16.dp))
+    }
 
 @Composable
 private fun Preparing(progress: Float) = Column(

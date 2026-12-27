@@ -211,8 +211,9 @@ rendering Langenscheidt (49,831) and PONS (74,095) senses labelled by `source`.
 query measures **4.01 ms** and needs no index (§3.2).
 
 **Acceptance**
-- [ ] A bookmark survives replacing `dictionary.db` with a rebuild (§3.4).
-- [ ] Unresolvable references are listed to the user, never silently dropped.
+- [x] A bookmark survives replacing `dictionary.db` with a rebuild (§3.7).
+- [x] Unresolvable references are listed to the user, never silently dropped.
+      Both verified 2026-12-27 on Robolectric with small synthetic builds, not on a phone.
 
 ### Phase 7 — Progress, Backup/Restore, S Pen
 

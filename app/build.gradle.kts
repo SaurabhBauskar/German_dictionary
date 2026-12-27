@@ -105,6 +105,11 @@ kotlin {
     }
 }
 
+// Committed, so that a later version of userdata.db can be tested against this one.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:dictionary"))
@@ -123,9 +128,7 @@ dependencies {
     implementation(libs.compose.material3)
     debugImplementation(libs.compose.ui.tooling)
 
-    // userdata.db only. Whether the DICTIONARY is Room or raw SQLite is still
-    // open -- see PLAN section 5.3. Both drivers are present so that decision
-    // needs no dependency change.
+    // userdata.db only. The dictionary is raw SQLite: Decision 2 in Claude.md.
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
@@ -141,6 +144,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.room.testing)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(platform(libs.compose.bom))

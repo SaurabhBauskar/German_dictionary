@@ -28,6 +28,10 @@ kotlin {
 // user_version=1, VACUUMed). They skip when it is absent.
 tasks.withType<Test>().configureEach {
     systemProperty("dictionary.packaged", rootProject.file("dist/dictionary.db").absolutePath)
+    // RelinkTest builds small dictionaries of its own from the real schema.
+    val schema = rootProject.file("schema.sql")
+    inputs.file(schema)
+    systemProperty("dictionary.schema", schema.absolutePath)
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true

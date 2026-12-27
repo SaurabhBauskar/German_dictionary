@@ -25,7 +25,7 @@ Three rules the app never breaks:
 | **3** | **App foundation** | **Nearly done, see below** |
 | 4 | Tappable words | Working, plan checklist not yet signed off |
 | 5 | Search and entry screens | Basic version working |
-| 6 | Bookmarks, flashcards, history, settings | Not started |
+| 6 | Bookmarks, flashcards, history, settings | Saved words done, the rest not started |
 | 7 | Progress, backup, S Pen | Not started |
 | 8 | Polish: accessibility, back animation, speed | Not started |
 
@@ -38,10 +38,15 @@ Three rules the app never breaks:
   sentence patterns, and phrases grouped by the meaning they illustrate.
 - A Diagnostics screen shows dictionary facts, the log and the last crash.
 
+**New, not yet tried on the emulator:** Save on an entry, and a Saved words screen. After
+a dictionary update, saved words are found again by headword, homonym number and source.
+Any that moved or are gone are listed and announced, never dropped.
+
 **Dictionary:** 58,793 entries, 123,926 definitions, 103,376 phrases, 160,001 word forms.
 
-**Tests:** 61 on the Mac, 7 on the emulator and 5 for the Duden parser, all passing on
-27 December 2026.
+**Tests:** 69 on the Mac, 8 on the emulator and 5 for the Duden parser. The 8 Mac tests
+and 1 emulator test for saved words are new. They were written in a cloud session
+without the dictionary file, so the tests that need it have not run since that change.
 
 **Not tested:** anything on the real phone. That includes speed, Samsung's own
 interface and the S Pen.
@@ -50,9 +55,10 @@ interface and the S Pen.
 
 ### Next
 
-- [ ] `userdata.db` (Room), then bookmarks. Bookmarks were deliberately left for later.
-      Read [ADR-001](docs/adr/ADR-001-stable-keys-for-user-data.md) first: save the
-      headword, homonym number and source, never the entry id.
+- [ ] On the Mac, run `./gradlew test` and the 8 emulator tests with the real dictionary.
+      The first run downloads Robolectric's copy of Android, so it needs the internet.
+- [ ] History, then flashcards. New tables in `userdata.db` need a Room migration once
+      the app is on the phone.
 - [ ] Measure search speed. The target is under 150 ms for a 3-letter search.
 - [ ] Go through the Phase 4 and 5 checklists in the plan and tick what already holds.
 

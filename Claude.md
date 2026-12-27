@@ -61,7 +61,8 @@ Phase 2: Database verification + cleanup — DONE
 **The first working lookup runs end to end (2026-12-26, emulator only).** First
 launch copies the dictionary out of the APK, typing `lief` offers `laufen`, the
 entry opens, tapped words navigate, and Diagnostics shows facts, log and the last
-crash. Left in Phase 3: `userdata.db`, and a properly signed release on the phone.
+crash. Left in Phase 3: a properly signed release on the phone. `userdata.db` and saved
+words were added 2026-12-27, see "Saved words" below.
 This slice reached into Phases 4-5 because Rule 1 leaves no way to show an entry
 without tappable words. The entry screen also shows synonyms, opposites, idioms,
 sentence patterns and phrases (`DictionaryDataSource.extras`). The search speed
@@ -344,6 +345,20 @@ The hash replaces the plan's `quick_check` + row count gate, which it subsumes.
 Check free space BEFORE `mkdirs`: on a full disk `mkdirs` fails without a reason, and
 the log cannot be written either (found on the emulator).
 
+## Saved words (`userdata.db`, ADR-001)
+Tables `bookmarks` and `db_state`, Room version 1. The schema is exported to
+`app/schemas/`: commit it, it is what a future migration is tested against.
+- On the first use per launch, `Bookmarks` compares `meta.build_id` with `db_state`. If
+  they differ, it relinks every bookmark in one transaction: exact key, then same
+  spelling (`DictionaryDataSource.relink`), then null, which means missing.
+- The saved key is NEVER rewritten, even when a word moved. A later build that brings
+  the word back then finds it exactly. "Moved" is simply: linked entry's key != saved key.
+- "Is this entry saved" asks by `entry_id_cache`, so a moved word still shows as saved.
+- Uses the bundled SQLite driver, because Android's own deletes a database it finds
+  corrupt. Never add a destructive migration fallback.
+- `RelinkBookmarksTest` runs on Robolectric with Android's SQLite, since the bundled
+  driver's Android library does not load on a desktop JVM.
+
 ## Packaging: run package_db.sh, do not do it by hand
 `./package_db.sh [OUTPUT_DIR]` (default `dist/` — **not** `build/`, which is Gradle's) validates the source, copies
 it, then checkpoints, sets `journal_mode=DELETE`, VACUUMs, sets
@@ -357,7 +372,7 @@ be run against the packaged copy rather than the working database.
 ## Tests
 `.venv/bin/python test_parse_duden.py` — 5 tests, no PDF or database needed.
 
-`./gradlew test` — **61 JVM tests**, no device. Plus **7 emulator tests**
+`./gradlew test` — **69 JVM tests**, no device. Plus **8 emulator tests**
 (`LookupTest`), including 12 taps deep, activity recreation, and unwinding every
 step. On this 8 GB Mac build first, stop Gradle, then start the emulator:
 `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, `adb install -r` both
@@ -370,7 +385,7 @@ To test the R8 build without the real key, sign a COPY of
 `app-release-unsigned.apk` with `~/.android/debug.keystore`; never install that copy
 on the phone, or the real release cannot replace it without an uninstall.
 
-`./gradlew :core:dictionary:test` — 16 tests against the PACKAGED
+`./gradlew :core:dictionary:test` — mostly tests against the PACKAGED
 `dist/dictionary.db` (what ships), through the real `DictionaryDataSource`:
 all 10 RULE2_GOLDEN forms at **rank 1** (stronger than `validate_db.py`, which
 checks membership) both lowercase and sentence-initial; capitalisation

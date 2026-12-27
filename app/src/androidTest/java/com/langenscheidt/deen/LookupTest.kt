@@ -120,6 +120,27 @@ class LookupTest {
         clickRow(headword)
     }
 
+    @Test
+    fun aSavedWordIsListedOpensAndCanBeRemoved() {
+        search("laufen")
+        waitFor("schnell fortbewegen")
+        clickRow("laufen")
+        compose.waitUntilAtLeastOneExists(hasText("Save"), 10_000)
+        compose.onNodeWithText("Save").performClick()
+        waitFor("Remove from saved")
+        pressBack()
+
+        compose.waitUntilAtLeastOneExists(hasText("Saved"), 10_000)
+        compose.onNodeWithText("Saved").performClick()
+        waitFor("Saved words")
+        clickRowWhenReady("laufen")
+        waitFor("Remove from saved")
+        compose.onNodeWithText("Remove from saved").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Save"), 10_000)
+        pressBack()
+        waitFor("Nothing saved yet")
+    }
+
     /** The stable key travels through the navigation route, where a bare '/' would split it. */
     @Test
     fun aHeadwordContainingASlashOpens() {

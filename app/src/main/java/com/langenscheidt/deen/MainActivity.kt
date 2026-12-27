@@ -49,10 +49,12 @@ private fun DictionaryTheme(content: @Composable () -> Unit) = MaterialTheme(
 @Composable
 private fun DictionaryNavHost() {
     val nav = rememberNavController()
-    NavHost(nav, startDestination = "search") {
-        composable("search") { here ->
+    NavHost(nav, startDestination = SEARCH) {
+        // The query reaches SearchViewModel through its SavedStateHandle.
+        composable(SEARCH, arguments = listOf(navArgument("query") { defaultValue = "" })) { here ->
             SearchScreen(
                 onEntry = { nav.openEntry(here, it) },
+                onSaved = { nav.navigate("saved") { launchSingleTop = true } },
                 onDiagnostics = { nav.navigate("diagnostics") { launchSingleTop = true } },
             )
         }
@@ -62,9 +64,18 @@ private fun DictionaryNavHost() {
         ) { here ->
             EntryScreen(onEntry = { nav.openEntry(here, it) }, onBack = { nav.popFrom(here) })
         }
+        composable("saved") { here ->
+            SavedScreen(
+                onEntry = { nav.openEntry(here, it) },
+                onSearch = { nav.navigate("search?query=${Uri.encode(it)}") { launchSingleTop = true } },
+                onBack = { nav.popFrom(here) },
+            )
+        }
         composable("diagnostics") { here -> DiagnosticsScreen(onBack = { nav.popFrom(here) }) }
     }
 }
+
+private const val SEARCH = "search?query={query}"
 
 /**
  * One route per tap, always pushed, so Back unwinds every step. The key is the

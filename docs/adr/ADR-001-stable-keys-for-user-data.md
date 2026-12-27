@@ -143,10 +143,10 @@ what failed to resolve, instead of a best-effort lookup.
 
 ## Action Items
 
-1. [ ] Add `meta(key, value)` to `schema.sql`; parsers write a build id
-2. [ ] Define `userdata.db` schema with the stable tuple + nullable cached id
+1. [x] Add `meta(key, value)` to `schema.sql`; parsers write a build id
+2. [x] Define `userdata.db` schema with the stable tuple + nullable cached id
 3. [x] ~~Composite index on `(headword_norm, source, homonym_index)`~~ — not
        needed; the amended key is served by `sqlite_autoindex_entries_1`
-4. [ ] Resolve-on-version-change path in the data layer, including the
+4. [x] Resolve-on-version-change path in the data layer, including the
        `headword_norm` fallback lane and the user-visible unresolved report
 5. [x] Correct Decision 2 in `Claude.md` to point at this ADR

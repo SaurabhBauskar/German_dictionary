@@ -3,6 +3,7 @@ package com.langenscheidt.deen
 import android.util.Log
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 
 /**
  * The only crash reporting this app has. A sideloaded build has no logcat, so
@@ -58,6 +59,17 @@ class DiagnosticsLog(private val dir: File, private val maxLogBytes: Long = 64 *
             previous?.uncaughtException(thread, error)
         }
     }
+}
+
+/** Runs [block], logging a failure instead of crashing. True when it worked. */
+suspend fun DiagnosticsLog.guard(failure: String, block: suspend () -> Unit): Boolean = try {
+    block()
+    true
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    error(failure, e)
+    false
 }
 
 /** Logs to logcat (for development) and to the on-device log (for everything else). */

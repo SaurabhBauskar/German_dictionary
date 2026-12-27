@@ -45,8 +45,15 @@ import com.langenscheidt.deen.model.Source
 import com.langenscheidt.deen.model.StableKey
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface EntryState {
@@ -65,6 +72,8 @@ sealed interface WordTap {
 class EntryViewModel @Inject constructor(
     saved: SavedStateHandle,
     private val store: DictionaryStore,
+    private val bookmarks: Bookmarks,
+    private val diagnostics: DiagnosticsLog,
 ) : ViewModel() {
     private val key = StableKey(
         headword = checkNotNull(saved["headword"]),
@@ -75,6 +84,14 @@ class EntryViewModel @Inject constructor(
     private val _state = MutableStateFlow<EntryState>(EntryState.Loading)
     val state: StateFlow<EntryState> = _state
 
+    /** Null until known, so the button never shows the wrong state first. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val isSaved: StateFlow<Boolean?> = _state.filterIsInstance<EntryState.Loaded>()
+        .flatMapLatest { bookmarks.isSaved(it.entry) }
+        .map<Boolean, Boolean?> { it }
+        .catch { diagnostics.error("saved words could not be read", it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     var wordTap by mutableStateOf<WordTap?>(null)
         private set
 
@@ -83,6 +100,14 @@ class EntryViewModel @Inject constructor(
             _state.value = store.query { ds ->
                 ds.entry(key)?.let { EntryState.Loaded(it, ds.senses(it.id), ds.extras(it.id)) } ?: EntryState.NotFound
             }
+        }
+    }
+
+    fun toggleSaved() {
+        val entry = (_state.value as? EntryState.Loaded)?.entry ?: return
+        viewModelScope.launch {
+            val done = diagnostics.guard("saved words could not be changed") { bookmarks.toggle(entry) }
+            if (!done) wordTap = WordTap.Message("That did not work. Diagnostics has the details.")
         }
     }
 
@@ -112,12 +137,21 @@ fun EntryScreen(
     viewModel: EntryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isSaved by viewModel.isSaved.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val onWord = { word: String -> viewModel.onWord(word, onEntry) }
 
     Scaffold(
         topBar = {
-            TopAppBar(title = {}, navigationIcon = { TextButton(onClick = onBack) { Text("Back") } })
+            TopAppBar(
+                title = {},
+                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                actions = {
+                    isSaved?.let { saved ->
+                        TextButton(onClick = viewModel::toggleSaved) { Text(if (saved) "Remove from saved" else "Save") }
+                    }
+                },
+            )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
