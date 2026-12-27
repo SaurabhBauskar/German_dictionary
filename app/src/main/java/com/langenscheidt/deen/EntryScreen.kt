@@ -39,6 +39,7 @@ import com.langenscheidt.deen.model.Entry
 import com.langenscheidt.deen.model.EntryExtras
 import com.langenscheidt.deen.model.GermanText
 import com.langenscheidt.deen.model.Phrase
+import com.langenscheidt.deen.model.PhraseGroup
 import com.langenscheidt.deen.model.Sense
 import com.langenscheidt.deen.model.Source
 import com.langenscheidt.deen.model.StableKey
@@ -192,7 +193,7 @@ private fun EntryContent(state: EntryState.Loaded, onWord: (String) -> Unit, pad
         }
         phraseSection("Idioms · Duden", extras.idioms, allIdioms, { allIdioms = true }, onWord)
         phraseSection("Sentence patterns · PONS", extras.patterns, allPatterns, { allPatterns = true }, onWord)
-        phraseSection("Phrases · Duden", extras.collocations, allPhrases, { allPhrases = true }, onWord)
+        groupedPhraseSection("Phrases · Duden", extras.collocations, allPhrases, { allPhrases = true }, onWord)
     }
 }
 
@@ -227,6 +228,48 @@ private fun LazyListScope.phraseSection(
     }
     if (!showAll && phrases.size > PHRASES_SHOWN) {
         item { TextButton(onClick = onShowAll) { Text("Show all ${phrases.size}") } }
+    }
+}
+
+/** Like [phraseSection], with each group under the meaning its phrases illustrate. */
+private fun LazyListScope.groupedPhraseSection(
+    title: String,
+    groups: List<PhraseGroup>,
+    showAll: Boolean,
+    onShowAll: () -> Unit,
+    onWord: (String) -> Unit,
+) {
+    if (groups.isEmpty()) return
+    item { Text(title, style = MaterialTheme.typography.titleSmall) }
+    val total = groups.sumOf { it.phrases.size }
+    var left = if (showAll) total else PHRASES_SHOWN
+    for (group in groups) {
+        if (left == 0) break
+        val shown = group.phrases.take(left)
+        left -= shown.size
+        group.meaning?.let { meaning ->
+            item {
+                GermanWordText(
+                    meaning,
+                    onWord,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontStyle = FontStyle.Italic,
+                        color = MaterialTheme.colorScheme.primary,
+                    ),
+                )
+            }
+        }
+        items(shown) { phrase ->
+            GermanWordText(
+                phrase,
+                onWord,
+                Modifier.padding(start = if (group.meaning == null) 0.dp else 20.dp),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+    }
+    if (total > PHRASES_SHOWN && !showAll) {
+        item { TextButton(onClick = onShowAll) { Text("Show all $total") } }
     }
 }
 

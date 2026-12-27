@@ -35,26 +35,18 @@ Three rules the app never breaks:
   copy or a full phone is handled.
 - Search as you type, including word forms.
 - Entries show definitions from Langenscheidt and PONS, synonyms, opposites, idioms,
-  sentence patterns and phrases.
+  sentence patterns, and phrases grouped by the meaning they illustrate.
 - A Diagnostics screen shows dictionary facts, the log and the last crash.
 
-**Dictionary:** 58,793 entries, 123,926 definitions, 103,865 phrases, 160,001 word forms.
+**Dictionary:** 58,793 entries, 123,926 definitions, 103,376 phrases, 160,001 word forms.
 
-**Tests:** 60 on the Mac and 7 on the emulator, all passing on 26 December 2026.
+**Tests:** 61 on the Mac, 7 on the emulator and 5 for the Duden parser, all passing on
+27 December 2026.
 
 **Not tested:** anything on the real phone. That includes speed, Samsung's own
 interface and the S Pen.
 
 ## Open points
-
-### In progress
-
-- [ ] **Show phrases grouped by meaning.** `extract_phrases()` in `parse_duden.py`
-      gives the last phrase of each meaning the label of the *next* meaning (up to
-      15,261 of 87,579 phrases; the phrase texts are right). Fix the parser, re-run
-      only the Duden step on a copy, then group phrases in the entry screen.
-      Checked already: re-running the unchanged Duden step reproduces the current
-      tables row for row, so the full 45-minute rebuild is not needed.
 
 ### Next
 
@@ -78,7 +70,8 @@ None of these block the app. Details are in [Claude.md](Claude.md).
 - A few hundred idioms are stuck together, for example under `Auge`.
 - About 3.5% of Duden entries are swallowed by the entry before them.
 - 689 noun forms are attached to the wrong lowercase word (`Ehe` under `ehe`).
-- Scanning errors remain in some phrases.
+- Scanning errors remain in some phrases. About 6,000 of 87,090 have no known meaning
+  and are listed first, without a heading.
 
 ## Build and run
 
@@ -103,6 +96,9 @@ re-running Langenscheidt erases what PONS and Duden added.
 .venv/bin/python validate_db.py
 ```
 
+If only `parse_duden.py` changed, run just that step and `validate_db.py`. It takes
+under a minute. Copy `dictionary.db` first.
+
 **3. Package it for the app.** This writes `dist/dictionary.db`.
 
 ```bash
@@ -113,6 +109,7 @@ re-running Langenscheidt erases what PONS and Duden added.
 
 ```bash
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+.venv/bin/python test_parse_duden.py
 ./gradlew test
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
 ```

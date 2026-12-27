@@ -8,6 +8,7 @@ import com.langenscheidt.deen.model.Entry
 import com.langenscheidt.deen.model.EntryExtras
 import com.langenscheidt.deen.model.GermanText
 import com.langenscheidt.deen.model.Phrase
+import com.langenscheidt.deen.model.PhraseGroup
 import com.langenscheidt.deen.model.Sense
 import com.langenscheidt.deen.model.Source
 import com.langenscheidt.deen.model.StableKey
@@ -139,10 +140,8 @@ class DictionaryDataSource private constructor(
      * order. Call it only with the id of a visible entry: there is no view here
      * to hide a suppressed one.
      *
-     * phrases.sense_context is NOT read. parse_duden.py labels the last
-     * collocation of each sense with the NEXT sense, so "ein Schauder lief ihm
-     * über die Haut" claims to mean "wird gespielt, gezeigt". Fix the parser
-     * before grouping collocations by it.
+     * Collocations are grouped by the meaning they illustrate. Those without
+     * one go first: placed after a group they would seem to belong to it.
      */
     fun extras(entryId: Long): EntryExtras = synchronized(lock) {
         val relations = conn.prepare(
@@ -153,7 +152,8 @@ class DictionaryDataSource private constructor(
         }.distinct().groupBy({ it.first }, { it.second })
 
         val phrases = conn.prepare(
-            "SELECT phrase_type, text, meaning FROM phrases WHERE entry_id = ? ORDER BY id"
+            "SELECT phrase_type, text, meaning FROM phrases" +
+                " WHERE entry_id = ? AND phrase_type <> 'collocation' ORDER BY id"
         ).use { st ->
             st.bindLong(1, entryId)
             buildList {
@@ -163,12 +163,20 @@ class DictionaryDataSource private constructor(
             }
         }.distinct().groupBy({ it.first }, { it.second })
 
+        val collocations = conn.prepare(
+            "SELECT sense_context, text FROM phrases WHERE entry_id = ? AND phrase_type = 'collocation'" +
+                " ORDER BY sense_context IS NOT NULL, id"
+        ).use { st ->
+            st.bindLong(1, entryId)
+            buildList { while (st.step()) add(st.textOrNull(0) to GermanText(st.getText(1))) }
+        }.distinct().groupBy({ it.first }, { it.second })
+
         EntryExtras(
             synonyms = relations["synonym"].orEmpty(),
             antonyms = relations["antonym"].orEmpty(),
             idioms = phrases["idiom"].orEmpty(),
             patterns = phrases["valency"].orEmpty(),
-            collocations = phrases["collocation"].orEmpty(),
+            collocations = collocations.map { (meaning, texts) -> PhraseGroup(meaning?.let(::GermanText), texts) },
         )
     }
 

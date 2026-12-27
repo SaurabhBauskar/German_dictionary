@@ -287,12 +287,28 @@ class DictionaryDataSourceTest {
         val idiom = laufen.idioms.single { it.text.raw == "etwas ist gelaufen" }
         assertEquals("etwas ist vorbei, abgeschlossen, nicht mehr zu ändern", idiom.meaning?.raw)
         assertTrue(laufen.patterns.any { it.text.raw == "jmdm. läuft die Nase" })
-        assertTrue(laufen.collocations.any { it.text.raw == "der Motor läuft ruhig, rauh, laut, nicht einwandfrei, nicht sauber (ugs.), auf vollen Touren, mit halber Kraft" })
+        assertTrue(laufen.collocations.flatMap { it.phrases }.any { it.raw == "der Motor läuft ruhig, rauh, laut, nicht einwandfrei, nicht sauber (ugs.), auf vollen Touren, mit halber Kraft" })
 
         assertTrue("fast" in extrasOf("bald").synonyms.map { it.raw })
         assertEquals(listOf("Einzelhandel"), extrasOf("Großhandel").antonyms.map { it.raw })
         // Stored as "nahe1" and "nahe2".
         assertEquals(1, extrasOf("fern").antonyms.count { it.raw.startsWith("nahe") })
+    }
+
+    /** The parser used to file the last phrase of each meaning under the NEXT one. */
+    @Test
+    fun phrasesAreGroupedUnderTheMeaningTheyIllustrate() {
+        val groups = extrasOf("laufen").collocations
+        fun meaningOf(phrase: String) = groups.single { g -> g.phrases.any { it.raw.endsWith(phrase) } }.meaning?.raw
+        assertEquals("etwas bewegt sich", meaningOf("ein Schauder lief ihm über die Haut"))
+        assertEquals("etwas wird gespielt, gezeigt, vorgeführt", meaningOf("der Film läuft in allen Kinos, seit Freitag, schon in der dritten Woche"))
+        assertEquals("one group per meaning", groups.size, groups.map { it.meaning }.distinct().size)
+
+        // "21 Minuten" (of arc) has no printed definition, so it must not follow another group's heading.
+        val minute = extrasOf("Minute").collocations
+        assertEquals(null, minute.first().meaning)
+        assertEquals("Zeitraum von 60 Sekunden", minute[1].meaning?.raw)
+        assertTrue(minute.drop(1).none { it.meaning == null })
     }
 
     /** The screen's section headings name the book, which is only honest while this holds. */

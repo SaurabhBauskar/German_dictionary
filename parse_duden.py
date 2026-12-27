@@ -562,7 +562,10 @@ def clean(text):
 
 
 SENSE_CUT = re.compile(r"(?:(?<=^)|(?<=[.;!?\s]))(?:\d{1,2}\s*\.|[a-hA-H]\s*\)|[IVX]{1,4}\s*\.)\s")
-SENT_CUT = re.compile(r"(?<=[a-zäöüß\)\]])\.\s")
+# not inside "o. ä.", "u. a.", "z. B."
+SENT_CUT = re.compile(r"(?<=[a-zäöüß\)\]])\.\s(?!(?:[aä]|B|dgl)\s?\.)")
+# ... nor after an abbreviation, whose full stop does not end a sentence
+_ABBR_END = re.compile(r"(?:^|[\s(/,])(?:jmdm|jmdn|jmds|jmd|etw|bes|usw|bzw|ä|z\.\s?B|[uo]\.\s?[aä])$")
 
 
 def split_top(text, sep):
@@ -594,7 +597,8 @@ def cut_definition(part):
     cut = (0, 0)
     for rx in (SENSE_CUT, SENT_CUT):
         for m in rx.finditer(part):
-            if mask[m.start()] == 0 and m.end() > cut[1]:
+            if (mask[m.start()] == 0 and m.end() > cut[1]
+                    and not (rx is SENT_CUT and _ABBR_END.search(part, 0, m.start()))):
                 cut = (m.start(), m.end())
     return part[:cut[0]], part[cut[1]:]
 
@@ -603,9 +607,36 @@ def _strip_leading_grammar(d):
     prev = None
     while d != prev:
         prev = d
-        d = re.sub(r"^\s*(?:\([^()]*\)|/[^/]*/|\[[^\[\]]*\])\s*", "", d)
+        # one level of nesting: "(sich (Dativ) etwas l.; mit Umstandsangabe)"
+        d = re.sub(r"^\s*(?:\((?:[^()]|\([^()]*\))*\)|/[^/]*/|\[[^\[\]]*\])\s*", "", d)
         d = SENSE_PREFIX.sub("", d)
     return d.strip(" .,;:")
+
+
+# "übertr.:" / "bildl.:" introduce a figurative use OF THE CURRENT sense.  The
+# scan letterspaces them and misreads the ü, hence the variants.
+_FIGURATIVE = re.compile(r"^(?:ü|u|fi|ti|ii)bertr$|^bild[lIi1]$")
+# These introduce something that is not the current sense, and name no meaning.
+_OTHER_USE = re.compile(r"^(?:adj\.?)?(?:Part|subst)$|^R(?:\([^()]*\))?$")
+MAX_SENSE = 220
+
+
+def next_sense(cur, marked, d):
+    """The sense in force after a pre-colon fragment whose definition part is d.
+    marked = a printed sense number or letter precedes it."""
+    d = _strip_leading_grammar(d)
+    compact = d.replace(" ", "")
+    if _OTHER_USE.match(compact):
+        return None
+    if len(d) <= 2 or LABEL_ONLY.match(d) or _FIGURATIVE.match(compact):
+        # a new sense explained only by /metalanguage/ must not inherit the
+        # definition of the one before it
+        return None if marked else cur
+    # run-together text, not a definition: an example ended in ? or !, or a
+    # lost full stop glued several senses together
+    if len(d) > MAX_SENSE or re.search(r"[?!]\W*\s", d):
+        return None
+    return d
 
 
 def extract_phrases(headword, body):
@@ -651,36 +682,43 @@ def extract_phrases(headword, body):
         out.append(("idiom", txt, mean, None))
 
     cur_def = None
-    first = True
-    for chunk in split_top(main, ";"):
-        if not chunk.strip():
-            continue
-        parts = split_top(chunk, ":")
-        for k, part in enumerate(parts):
-            last = (k == len(parts) - 1)
-            if not last:
-                pre, d = cut_definition(part)
-                d = _strip_leading_grammar(d)
-                if d and not LABEL_ONLY.match(d) and len(d) > 2:
-                    cur_def = d[:220]
-                cand = pre
-            else:
-                cand = part
-                if first and find_top_colon(chunk) == -1:
-                    # leading sense gloss that happened to contain a ';'
-                    d = _strip_leading_grammar(part)
-                    if d and len(d) > 2 and not LABEL_ONLY.match(d):
-                        cur_def = d[:220]
-                    cand = ""
-            ex = clean(expand_abbrev(cand, headword))
-            ex = SENSE_PREFIX.sub("", SENSE_PREFIX.sub("", ex)).strip()
-            if (len(ex) < 4 or len(ex) > 240 or JUNK.match(ex)
-                    or LABEL_ONLY.match(ex)):
-                continue
+
+    def emit(cand):
         # A collocation has no meaning of its own; cur_def is the sense of the
         # HEADWORD that it illustrates, which is a different thing -> own column.
-            out.append(("collocation", ex, None, cur_def))
-        first = False
+        ex = clean(expand_abbrev(cand, headword))
+        ex = SENSE_PREFIX.sub("", SENSE_PREFIX.sub("", ex)).strip()
+        if (len(ex) < 4 or len(ex) > 240 or JUNK.match(ex)
+                or LABEL_ONLY.match(ex)):
+            return
+        out.append(("collocation", ex, None, cur_def))
+
+    chunks = [split_top(c, ":") for c in split_top(main, ";") if c.strip()]
+    gloss = None      # first half of a definition that contains a ';'
+    for n, parts in enumerate(chunks):
+        if len(parts) == 1:
+            pre, d = cut_definition(parts[0])
+            marked = bool(SENSE_CUT.match(parts[0], len(pre)))
+            # "...example. 2. Glück; Erfolg: examples" -- the ';' is inside the
+            # definition only if the next chunk carries straight on to a colon
+            if ((n == 0 or marked) and n + 1 < len(chunks)
+                    and len(chunks[n + 1]) > 1
+                    and cut_definition(chunks[n + 1][0])[0] == ""
+                    and not SENSE_CUT.match(chunks[n + 1][0].lstrip())):
+                if n:
+                    emit(pre)
+                gloss = _strip_leading_grammar(d)
+            elif n:
+                emit(parts[0])
+            continue
+        for part in parts[:-1]:
+            pre, d = cut_definition(part)
+            marked = bool(SENSE_CUT.match(part, len(pre)))
+            emit(pre)                       # still the PREVIOUS sense
+            if gloss:
+                d, marked, gloss = f"{gloss}; {_strip_leading_grammar(d)}", True, None
+            cur_def = next_sense(cur_def, marked, d)
+        emit(parts[-1])
     return out
 
 

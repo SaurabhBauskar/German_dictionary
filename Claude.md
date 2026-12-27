@@ -71,7 +71,7 @@ target is still unmeasured.
 ### Current DB state (validated, `validate_db.py` exits 0)
 58,793 entries (32,224 Langenscheidt + 26,569 PONS)
 **123,926 senses** (49,831 Langenscheidt + 74,095 PONS) | 160,001 word_forms
-9,540 relations | 103,865 phrases (87,579 colloc / 12,088 valency / 4,198 idiom)
+9,540 relations | 103,376 phrases (87,090 colloc / 12,088 valency / 4,198 idiom)
 5,118 core-vocab | 1,142 `is_true_homonym` | 3,274 senses flagged `is_label`
 
 Senses grew 80,716 → 123,926 when PONS definitions were kept on matched
@@ -172,14 +172,18 @@ Build the on-screen Diagnostics page anyway, for when the cable is not around.
 - **Residual Duden absorption 3.47%**, two known unfixed causes: headwords
   after a lost period (`; Polemik, die:`) are never generated as candidates,
   and `read_tail` rejects any tail containing a digit (17 cases).
-- **`phrases.sense_context` is off by one at every sense boundary** (found
-  2026-12-26). `extract_phrases()` in `parse_duden.py` updates `cur_def` before
-  emitting `pre`, the tail of the PREVIOUS sense, so the last collocation of each
-  sense is labelled with the next one: `laufen`'s "ein Schauder lief ihm über die
-  Haut" claims "wird gespielt, gezeigt". Up to 15,261 of 87,579 collocations in
-  5,822 entries. The phrase texts are right. The app deliberately does not read the
-  column; fix the parser before grouping phrases by sense. `phrases` has no
-  children, so this should need only the Duden step onward, not the full chain.
+- **`phrases.sense_context` was off by one at every sense boundary — FIXED
+  2026-12-27** in `extract_phrases()`; `test_parse_duden.py` pins it. Three
+  related faults went with it: a definition containing `;` lost its first half, a
+  new sense printed without a definition inherited the previous one, and the full
+  stop in `bes.` / `jmdm.` / `o. ä.` cut definitions in two. 489 half-definitions
+  stopped being stored as phrases. NULL (6,026 collocations) means "no meaning
+  known"; the app lists those first, without a heading. In a seeded sample of 45,
+  about 40 labels were right. What is left is lost punctuation in the scan.
+- **A Duden-only re-run is safe and takes 25 seconds**, not 45 minutes: the
+  unchanged parser reproduced every table row for row. `phrases` has no children
+  and `phase2_cleanup.py` does not touch it. Work on a copy, then run
+  `package_db.sh`.
 - **Glued idioms**, a few hundred rows, where OCR lost the bullet and two
   idioms merged. Detectable by `)` followed by `(ugs.:)` mid-text — fixable by
   transformation, no re-parse needed.
@@ -344,19 +348,24 @@ the log cannot be written either (found on the emulator).
 `./package_db.sh [OUTPUT_DIR]` (default `dist/` — **not** `build/`, which is Gradle's) validates the source, copies
 it, then checkpoints, sets `journal_mode=DELETE`, VACUUMs, sets
 `user_version=1`, and re-validates the copy with `--shipping` plus ten
-file-level assertions. Measured output: **67,842,048 B raw / 24,596,742 B
-deflated (23.46 MiB)** — the APK asset cost.
+file-level assertions. Measured output: **67,842,048 B raw / 24,578,060 B
+deflated (23.44 MiB)** — the APK asset cost.
 
 `validate_db.py` now takes an optional path, which is what lets `--shipping`
 be run against the packaged copy rather than the working database.
 
 ## Tests
-`./gradlew test` — **60 JVM tests**, no device. Plus **7 emulator tests**
+`.venv/bin/python test_parse_duden.py` — 5 tests, no PDF or database needed.
+
+`./gradlew test` — **61 JVM tests**, no device. Plus **7 emulator tests**
 (`LookupTest`), including 12 taps deep, activity recreation, and unwinding every
 step. On this 8 GB Mac build first, stop Gradle, then start the emulator:
 `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, `adb install -r` both
 APKs, then `adb shell am instrument -w
 com.langenscheidt.deen.debug.test/androidx.test.runner.AndroidJUnitRunner`.
+If tests fail with `RootViewWithoutFocusException`, a "Pixel Launcher isn't responding"
+dialog is covering the app: `adb shell am force-stop com.google.android.apps.nexuslauncher`,
+press HOME, wait for the load to drop, and rerun.
 To test the R8 build without the real key, sign a COPY of
 `app-release-unsigned.apk` with `~/.android/debug.keystore`; never install that copy
 on the phone, or the real release cannot replace it without an uninstall.
@@ -559,6 +568,7 @@ is the regression guard if Room is ever reconsidered.
   for minSdk 26.
 
 ## Backups
+`dictionary_pre_duden_fix.db` — state before the 2026-12-27 phrase-meaning fix.
 `dictionary_pre_reparse.db` — state before the re-parse round. Safe to delete
 once Phase 3 is underway. The project IS a git repo (since 2026-09-13).
 

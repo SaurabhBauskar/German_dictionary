@@ -105,6 +105,12 @@ class LookupTest {
         compose.onNodeWithText("Show all 18").performClick()
         scrollTo("etwas läuft wie geschmiert")
         scrollTo("Phrases · Duden")
+        // The first meaning is a heading; a later one appears once the section is expanded.
+        scrollTo("sich schnell auf den Beinen fortbewegen, rennen")
+        val total = "Show all 86"
+        scrollTo(total)
+        compose.onNodeWithText(total).performClick()
+        scrollTo("etwas wird gespielt, gezeigt, vorgeführt")
     }
 
     private fun scrollTo(text: String) = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))

@@ -60,8 +60,11 @@ data class Sense(
     val source: Source,
 )
 
-/** An idiom, collocation or sentence pattern. Only idioms carry a [meaning]. */
+/** An idiom or sentence pattern. Only idioms carry a [meaning]. */
 data class Phrase(val text: GermanText, val meaning: GermanText?)
+
+/** Collocations that illustrate one meaning of the headword. Null when Duden's meaning is not known. */
+data class PhraseGroup(val meaning: GermanText?, val phrases: List<GermanText>)
 
 /** Everything an entry has besides its senses. Any list may be empty. */
 data class EntryExtras(
@@ -70,7 +73,8 @@ data class EntryExtras(
     val idioms: List<Phrase>,
     /** Valency frames such as "jmd. merkt etwas an". */
     val patterns: List<Phrase>,
-    val collocations: List<Phrase>,
+    /** The group without a meaning, if any, comes first. */
+    val collocations: List<PhraseGroup>,
 ) {
     val isEmpty get() = listOf(synonyms, antonyms, idioms, patterns, collocations).all { it.isEmpty() }
 }
