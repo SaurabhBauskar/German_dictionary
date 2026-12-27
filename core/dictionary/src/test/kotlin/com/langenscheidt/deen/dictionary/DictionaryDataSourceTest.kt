@@ -277,6 +277,45 @@ class DictionaryDataSourceTest {
         assertEquals(scalarLong("SELECT COUNT(*) FROM searchable_entries"), info.searchableEntries)
     }
 
+    // -- saved words across a rebuild, ADR-001 -----------------------------
+
+    /** A rebuild reassigns every id. What the user saved must still open the same entry. */
+    @Test
+    fun savedKeysSurviveARebuildThatChangesEveryId() {
+        val saved = listOf("laufen", "Ehe", "ehe", "Bank", "Atlas").flatMap { ds.entriesSpelled(normalizeHeadword(it)) }
+        assertTrue(saved.size > 10)
+        val rebuilt = File.createTempFile("rebuilt", ".db")
+        try {
+            file.copyTo(rebuilt, overwrite = true)
+            BundledSQLiteDriver().open(rebuilt.absolutePath).use { c ->
+                // Ids only: senses and forms are not followed, and not needed here.
+                c.prepare("UPDATE entries SET id = id + 1000000").use { it.step() }
+                // One saved meaning is renumbered, as re-parsing a homonym can do.
+                c.prepare("UPDATE entries SET homonym_index = 9 WHERE headword = 'Bank' AND homonym_index = 2 AND source = 'langenscheidt'").use { it.step() }
+            }
+            DictionaryDataSource.openReadOnly(rebuilt.absolutePath).use { new ->
+                val (found, lost) = saved.partition { new.entry(it.key) != null }
+                for (old in found) {
+                    val now = new.entry(old.key)!!
+                    assertEquals(old.copy(id = old.id + 1_000_000), now)
+                    assertNull("the old id must not lead anywhere", new.entry(old.id))
+                }
+                assertEquals(listOf("Bank" to 2), lost.map { it.key.headword to it.key.homonymIndex })
+                val candidates = new.entriesSpelled(lost.single().headwordNorm)
+                assertTrue(candidates.any { it.id == lost.single().id + 1_000_000 })
+            }
+        } finally {
+            rebuilt.delete()
+        }
+    }
+
+    @Test
+    fun entriesSpelledHidesSuppressedEntriesAndUnknownWords() {
+        assertEquals(emptyList<Any>(), ds.entriesSpelled("gibtsnicht"))
+        assertTrue(ds.entriesSpelled("ehe").map { it.key.headword }.containsAll(listOf("ehe", "Ehe")))
+        assertEquals(6, ds.entriesSpelled("atlas").size)
+    }
+
     // -- idioms, phrases, synonyms ----------------------------------------
 
     private fun extrasOf(word: String) = ds.extras(ds.resolve(word).first().id)

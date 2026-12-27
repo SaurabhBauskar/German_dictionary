@@ -61,7 +61,8 @@ Phase 2: Database verification + cleanup — DONE
 **The first working lookup runs end to end (2026-12-26, emulator only).** First
 launch copies the dictionary out of the APK, typing `lief` offers `laufen`, the
 entry opens, tapped words navigate, and Diagnostics shows facts, log and the last
-crash. Left in Phase 3: `userdata.db`, and a properly signed release on the phone.
+crash. Bookmarks work on `userdata.db` since 2026-12-27 (`UserData.kt`,
+`BookmarksScreen.kt`). Left in Phase 3: a properly signed release on the phone.
 This slice reached into Phases 4-5 because Rule 1 leaves no way to show an entry
 without tappable words. The entry screen also shows synonyms, opposites, idioms,
 sentence patterns and phrases (`DictionaryDataSource.extras`). The search speed
@@ -238,7 +239,7 @@ is the separator, not the number. Never overwrite a Langenscheidt sense.
 - `userdata.db` — small **Room** database for bookmarks, flashcards, history,
   settings and progress. ~~References the dictionary by `entry_id` only.~~
   **Superseded by ADR-001:** user data references the dictionary by the stable
-  key `(headword, homonym_index, source)`; `entry_id` is a nullable cache only.
+  key `(headword, homonym_index, source)`; no `entry_id` is stored (Amendment 2).
   Entry ids are rowids and are reassigned on every rebuild — measured, the old
   and current builds share **zero** ids.
 *Why two files:* Phase 7 backup would otherwise drag 67MB of static dictionary
@@ -344,6 +345,16 @@ The hash replaces the plan's `quick_check` + row count gate, which it subsumes.
 Check free space BEFORE `mkdirs`: on a full disk `mkdirs` fails without a reason, and
 the log cannot be written either (found on the emulator).
 
+## Changing userdata.db
+It holds what the user made, so it must survive every update. Raise the version, write
+a `Migration`, and test it against `app/schemas/` (committed, one file per version).
+Never use `fallbackToDestructiveMigration`: it deletes the user's data. Android backup
+is off, so uninstalling the app loses bookmarks until Phase 7 adds an export.
+Open it only through `openUserDatabase()`, which uses the bundled driver: Android's own
+driver deletes a damaged file and starts an empty one (seen on the emulator). The
+bundled driver throws `android.database.SQLException`, not `SQLiteException`, so catch
+that. Every flow that reads it needs `.catch`, or a damaged file crashes the app.
+
 ## Packaging: run package_db.sh, do not do it by hand
 `./package_db.sh [OUTPUT_DIR]` (default `dist/` — **not** `build/`, which is Gradle's) validates the source, copies
 it, then checkpoints, sets `journal_mode=DELETE`, VACUUMs, sets
@@ -357,8 +368,8 @@ be run against the packaged copy rather than the working database.
 ## Tests
 `.venv/bin/python test_parse_duden.py` — 5 tests, no PDF or database needed.
 
-`./gradlew test` — **61 JVM tests**, no device. Plus **7 emulator tests**
-(`LookupTest`), including 12 taps deep, activity recreation, and unwinding every
+`./gradlew test` — **63 JVM tests**, no device. Plus **11 emulator tests**
+(`LookupTest`, and `BookmarksTest`, which empties the DEBUG app's bookmarks), including 12 taps deep, activity recreation, and unwinding every
 step. On this 8 GB Mac build first, stop Gradle, then start the emulator:
 `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, `adb install -r` both
 APKs, then `adb shell am instrument -w
