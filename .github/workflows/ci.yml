@@ -44,13 +44,17 @@ jobs:
         if: always()
         run: |
           python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import glob, xml.etree.ElementTree as ET
-          total = skipped = failed = 0
+          import glob, re, xml.etree.ElementTree as ET
+          # A class that skips itself is reported as ONE skipped test, so count
+          # the tests in the source instead of trusting the reports for that.
+          written = sum(len(re.findall(r"@Test\b", open(p, encoding="utf-8").read()))
+                        for p in glob.glob("**/src/test/**/*.kt", recursive=True))
+          passed = failed = 0
           for path in glob.glob("**/build/test-results/**/*.xml", recursive=True):
               s = ET.parse(path).getroot()
-              total += int(s.get("tests", 0))
-              skipped += int(s.get("skipped", 0))
-              failed += int(s.get("failures", 0)) + int(s.get("errors", 0))
-          print(f"JVM tests: {total - skipped - failed} passed, {failed} failed, "
-                f"{skipped} skipped (skipped tests need the dictionary, which is not on GitHub)")
+              bad = int(s.get("failures", 0)) + int(s.get("errors", 0))
+              failed += bad
+              passed += int(s.get("tests", 0)) - int(s.get("skipped", 0)) - bad
+          print(f"JVM tests: {passed} passed, {failed} failed, {written - passed - failed} "
+                f"of {written} did not run (they need the dictionary, which is not on GitHub)")
           PY
