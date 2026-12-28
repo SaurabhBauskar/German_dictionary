@@ -53,6 +53,7 @@ private fun DictionaryNavHost() {
         composable("search") { here ->
             SearchScreen(
                 onEntry = { nav.openEntry(here, it) },
+                onBookmarks = { nav.navigate("bookmarks") { launchSingleTop = true } },
                 onDiagnostics = { nav.navigate("diagnostics") { launchSingleTop = true } },
             )
         }
@@ -61,6 +62,9 @@ private fun DictionaryNavHost() {
             arguments = listOf(navArgument("homonymIndex") { type = NavType.IntType }),
         ) { here ->
             EntryScreen(onEntry = { nav.openEntry(here, it) }, onBack = { nav.popFrom(here) })
+        }
+        composable("bookmarks") { here ->
+            BookmarksScreen(onEntry = { nav.openEntry(here, it) }, onBack = { nav.popFrom(here) })
         }
         composable("diagnostics") { here -> DiagnosticsScreen(onBack = { nav.popFrom(here) }) }
     }

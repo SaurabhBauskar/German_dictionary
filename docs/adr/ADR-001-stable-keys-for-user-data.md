@@ -80,6 +80,22 @@ ADR asks for.
 
 Everything else below stands as written.
 
+## Amendment 2 (2026-12-27, at implementation): no cached `entry_id`
+
+The nullable `entry_id` cache and the `build_id` comparison were not built. The
+cache existed to avoid a slow text lookup, but the first amendment made the
+lookup use an existing covering index, measured at 0.00 ms. Resolving the stable
+key every time leaves nothing that can go stale.
+
+`UserData.kt` stores `(headword, homonym_index, source)` plus `headword_norm`.
+The Bookmarks screen resolves each one live: exact key, then the same
+`headword_norm` offered as candidates, then shown as missing. Nothing is dropped
+or relinked without the user, and the search screen shows a notice until every
+broken reference is relinked or removed. If the cache is ever wanted, it is one added column.
+
+Known limit: if a rebuild swaps the numbers of two homonyms (`Bank` 1 and 2), the
+key still resolves, to the other meaning. No key made of these columns can tell.
+
 ## Options Considered
 
 ### Option A: Stable tuple + cached id + build version (chosen)
@@ -143,10 +159,10 @@ what failed to resolve, instead of a best-effort lookup.
 
 ## Action Items
 
-1. [ ] Add `meta(key, value)` to `schema.sql`; parsers write a build id
-2. [ ] Define `userdata.db` schema with the stable tuple + nullable cached id
+1. [x] Add `meta(key, value)` to `schema.sql`; parsers write a build id
+2. [x] Define `userdata.db` schema with the stable tuple (no cached id, Amendment 2)
 3. [x] ~~Composite index on `(headword_norm, source, homonym_index)`~~ — not
        needed; the amended key is served by `sqlite_autoindex_entries_1`
-4. [ ] Resolve-on-version-change path in the data layer, including the
+4. [x] Resolution in the data layer (live, Amendment 2), including the
        `headword_norm` fallback lane and the user-visible unresolved report
 5. [x] Correct Decision 2 in `Claude.md` to point at this ADR

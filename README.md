@@ -25,7 +25,7 @@ Three rules the app never breaks:
 | **3** | **App foundation** | **Nearly done, see below** |
 | 4 | Tappable words | Working, plan checklist not yet signed off |
 | 5 | Search and entry screens | Basic version working |
-| 6 | Bookmarks, flashcards, history, settings | Not started |
+| 6 | Bookmarks, flashcards, history, settings | Bookmarks done |
 | 7 | Progress, backup, S Pen | Not started |
 | 8 | Polish: accessibility, back animation, speed | Not started |
 
@@ -36,11 +36,14 @@ Three rules the app never breaks:
 - Search as you type, including word forms.
 - Entries show definitions from Langenscheidt and PONS, synonyms, opposites, idioms,
   sentence patterns, and phrases grouped by the meaning they illustrate.
+- Bookmarks: save any entry and find it in a list. They survive app and dictionary
+  updates. If an update changed a saved word, the search screen says so and the list
+  lets you fix it. A damaged bookmarks file is reported and kept, never deleted.
 - A Diagnostics screen shows dictionary facts, the log and the last crash.
 
 **Dictionary:** 58,793 entries, 123,926 definitions, 103,376 phrases, 160,001 word forms.
 
-**Tests:** 61 on the Mac, 7 on the emulator and 5 for the Duden parser, all passing on
+**Tests:** 63 on the Mac, 11 on the emulator and 5 for the Duden parser, all passing on
 27 December 2026.
 
 **Not tested:** anything on the real phone. That includes speed, Samsung's own
@@ -50,9 +53,10 @@ interface and the S Pen.
 
 ### Next
 
-- [ ] `userdata.db` (Room), then bookmarks. Bookmarks were deliberately left for later.
-      Read [ADR-001](docs/adr/ADR-001-stable-keys-for-user-data.md) first: save the
-      headword, homonym number and source, never the entry id.
+- [ ] Backup and restore of bookmarks. Until then, uninstalling the app or changing
+      phones loses them.
+- [ ] History, then flashcards, in `userdata.db`. Read "Changing userdata.db" in
+      [Claude.md](Claude.md) first: existing bookmarks must survive.
 - [ ] Measure search speed. The target is under 150 ms for a 3-letter search.
 - [ ] Go through the Phase 4 and 5 checklists in the plan and tick what already holds.
 

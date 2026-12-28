@@ -211,8 +211,10 @@ rendering Langenscheidt (49,831) and PONS (74,095) senses labelled by `source`.
 query measures **4.01 ms** and needs no index (§3.2).
 
 **Acceptance**
-- [ ] A bookmark survives replacing `dictionary.db` with a rebuild (§3.4).
-- [ ] Unresolvable references are listed to the user, never silently dropped.
+- [x] A bookmark survives replacing `dictionary.db` with a rebuild (§3.4).
+- [x] Unresolvable references are listed to the user, never silently dropped.
+      Both verified 2026-12-27 on the emulator by updating the release build over
+      one whose dictionary had different ids. No id cache: ADR-001, Amendment 2.
 
 ### Phase 7 — Progress, Backup/Restore, S Pen
 
@@ -544,6 +546,9 @@ Langenscheidt still has no `ohr` row, so the *anchor* is still wrong, and
 `Claude.md` from a defect to a note.
 
 ### 3.6 `userdata.db` schema (Room, version 1)
+
+> Version 1 as built has only `bookmarks`, without `entry_id_cache`, and there is no
+> `db_state` (ADR-001, Amendment 2). Add the other tables with their features.
 
 ```
 bookmarks  (id, headword, homonym_index, source, headword_norm, entry_id_cache, created_at)
