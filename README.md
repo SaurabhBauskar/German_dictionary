@@ -122,6 +122,17 @@ Tests that need the dictionary skip themselves when the file is missing, so chec
 "0 skipped". Emulator commands are in [Claude.md](Claude.md). On this 8 GB Mac, build
 first, run `./gradlew --stop`, and only then start the emulator.
 
+## How we work
+
+1. Pick one [issue](https://github.com/SaurabhBauskar/German_dictionary/issues): a bug, a feature or an improvement.
+2. Make a branch and open a pull request that closes it.
+3. GitHub runs the tests (`.github/workflows/ci.yml`). It has no dictionary, so tests
+   that need one are skipped there. Run the full set on the Mac too.
+4. Merge, build on the Mac and try it on the phone. What feels wrong becomes a new issue.
+
+This repository is public, and an APK contains the publishers' dictionaries. Never
+upload an APK or `dictionary.db` to GitHub.
+
 ## What is where
 
 | Path | Contents |

@@ -1,0 +1,56 @@
+name: CI
+
+# This repository is public. The dictionary content belongs to its publishers,
+# so dictionary.db is not here: tests that need it skip themselves, and the APK
+# built below has no dictionary. Do not add steps that upload an APK or the
+# database. Run the full suite on the Mac before a release.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pdfplumber pymupdf pillow
+      - name: Duden parser tests
+        run: python test_parse_duden.py
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      - name: JVM tests, and compile the app and its emulator tests
+        run: ./gradlew test :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
+
+      - name: Count tests
+        if: always()
+        run: |
+          python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          total = skipped = failed = 0
+          for path in glob.glob("**/build/test-results/**/*.xml", recursive=True):
+              s = ET.parse(path).getroot()
+              total += int(s.get("tests", 0))
+              skipped += int(s.get("skipped", 0))
+              failed += int(s.get("failures", 0)) + int(s.get("errors", 0))
+          print(f"JVM tests: {total - skipped - failed} passed, {failed} failed, "
+                f"{skipped} skipped (skipped tests need the dictionary, which is not on GitHub)")
+          PY
