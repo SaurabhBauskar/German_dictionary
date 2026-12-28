@@ -6,6 +6,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.driver.bundled.SQLITE_OPEN_READONLY
 import com.langenscheidt.deen.model.Entry
 import com.langenscheidt.deen.model.EntryExtras
+import com.langenscheidt.deen.model.EntryGrammar
 import com.langenscheidt.deen.model.GermanText
 import com.langenscheidt.deen.model.Phrase
 import com.langenscheidt.deen.model.PhraseGroup
@@ -59,6 +60,8 @@ class DictionaryDataSource private constructor(
 
         /** Spellings an inflected query may pull in: "ging" reaches 82 entries. */
         private const val MAX_INFLECTED_SPELLINGS = 3
+
+        private val NOUN_FORMS = setOf("genitive", "plural")
 
         private val FTS_TOKEN = Regex("[\\p{L}\\p{N}]+")
 
@@ -148,6 +151,28 @@ class DictionaryDataSource private constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Syllables and inflected forms. A capitalised genitive or plural on a
+     * lowercase headword belongs to the noun next to it (689 known rows, see
+     * Claude.md), so it is left out.
+     */
+    fun grammar(entry: Entry): EntryGrammar = synchronized(lock) {
+        val headword = entry.headword.raw
+        val syllables = conn.prepare("SELECT syllabification FROM searchable_entries WHERE id = ?").use { st ->
+            st.bindLong(1, entry.id)
+            if (st.step()) st.textOrNull(0) else null
+        }?.takeIf { '·' in it && it.replace("·", "") == headword }
+
+        val isLowercase = headword.firstOrNull()?.isLowerCase() == true
+        val forms = conn.prepare("SELECT form_type, form FROM resolvable_forms WHERE entry_id = ? ORDER BY id").use { st ->
+            st.bindLong(1, entry.id)
+            buildList { while (st.step()) add(st.getText(0) to st.getText(1)) }
+        }.filterNot { (type, form) ->
+            isLowercase && type in NOUN_FORMS && form.firstOrNull()?.isUpperCase() == true
+        }.distinct().groupBy({ it.first }, { it.second })
+        EntryGrammar(syllables, forms)
     }
 
     /**

@@ -270,6 +270,15 @@ class DictionaryDataSourceTest {
     }
 
     @Test
+    fun grammarGivesAWordsOwnForms() {
+        val laufen = ds.grammar(ds.resolve("laufen").first()).forms
+        assertTrue("$laufen", "lief" in laufen["preterite"].orEmpty() && "gelaufen" in laufen["participle"].orEmpty())
+        // The conjunction carries the noun's genitive in the data. It must not be shown.
+        val ehe = ds.resolve("ehe").first { it.headword.raw == "ehe" }
+        assertNull(ds.grammar(ehe).forms["genitive"])
+    }
+
+    @Test
     fun infoMatchesThePackagedFile() {
         val info = ds.info()
         assertTrue(info.hasFts5)

@@ -98,13 +98,13 @@ class LookupTest {
         waitFor("schnell fortbewegen")
         clickRow("laufen")
         waitFor("Laufschuh")
-        for (text in listOf("Idioms · Duden", "etwas ist vorbei, abgeschlossen, nicht mehr zu ändern", "Sentence patterns · PONS", "Show all 18")) {
+        for (text in listOf("Idioms", "etwas ist vorbei, abgeschlossen, nicht mehr zu ändern", "Sentence patterns", "Show all 18")) {
             scrollTo(text)
         }
         // Past the first five, so it is only reachable by expanding the section.
         compose.onNodeWithText("Show all 18").performClick()
         scrollTo("etwas läuft wie geschmiert")
-        scrollTo("Phrases · Duden")
+        scrollTo("Phrases")
         // The first meaning is a heading; a later one appears once the section is expanded.
         scrollTo("sich schnell auf den Beinen fortbewegen, rennen")
         val total = "Show all 86"
@@ -113,7 +113,7 @@ class LookupTest {
         scrollTo("etwas wird gespielt, gezeigt, vorgeführt")
     }
 
-    private fun scrollTo(text: String) = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
+    private fun scrollTo(text: String) = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text, substring = true))
 
     private fun clickRowWhenReady(headword: String) {
         compose.waitUntilAtLeastOneExists(hasText(headword) and hasClickAction() and !hasSetTextAction(), 10_000)
@@ -164,7 +164,7 @@ class LookupTest {
     }
 
     private fun firstSense(entry: Entry): String = runBlocking {
-        store.query { ds -> ds.senses(entry.id).first().let { "${it.number}. ${it.definition.raw}" } }
+        store.query { ds -> ds.senses(entry.id).first().let { senseLine(it).text } }
     }
 
     private fun waitForEntry(entry: Entry) =
