@@ -28,6 +28,25 @@ fun GermanWordText(
     Text(annotated, modifier, style = style)
 }
 
+/** The same for a paragraph whose parts look different. */
+@Composable
+fun GermanWordText(
+    line: EntryLine,
+    onWord: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current,
+    styleOf: (Role) -> SpanStyle,
+) {
+    val currentOnWord by rememberUpdatedState(onWord)
+    val roleStyles = Role.entries.map(styleOf)
+    val annotated = remember(line, roleStyles) {
+        AnnotatedString.Builder(tappableWords(GermanText(line.text)) { currentOnWord(it) }).apply {
+            for ((range, role) in line.roles) addStyle(roleStyles[role.ordinal], range.first, range.last + 1)
+        }.toAnnotatedString()
+    }
+    Text(annotated, modifier, style = style)
+}
+
 fun tappableWords(text: GermanText, onWord: (String) -> Unit): AnnotatedString {
     val raw = text.raw
     return AnnotatedString.Builder(raw).apply {
@@ -37,6 +56,12 @@ fun tappableWords(text: GermanText, onWord: (String) -> Unit): AnnotatedString {
         }
     }.toAnnotatedString()
 }
+
+/** [shown] as a single tap target that looks up [word]. */
+fun tappableAs(shown: String, word: String, onWord: (String) -> Unit): AnnotatedString =
+    AnnotatedString.Builder(shown).apply {
+        addLink(LinkAnnotation.Clickable("word", PLAIN) { onWord(word) }, 0, shown.length)
+    }.toAnnotatedString()
 
 /** Without this Material underlines every link, and here every word is one. */
 private val PLAIN = TextLinkStyles(SpanStyle())

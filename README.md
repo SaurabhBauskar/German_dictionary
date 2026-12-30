@@ -34,8 +34,9 @@ Three rules the app never breaks:
 - First launch copies the dictionary out of the app and verifies it. An interrupted
   copy or a full phone is handled.
 - Search as you type, including word forms.
-- Entries show definitions from Langenscheidt and PONS, synonyms, opposites, idioms,
-  sentence patterns, and phrases grouped by the meaning they illustrate.
+- Entries are laid out like the original Langenscheidt app: a banner per dictionary, the
+  headword with its forms, numbered meanings with their examples, then idioms and
+  phrases. Entries with the same spelling follow each other on one page.
 - Bookmarks: save any entry and find it in a list. They survive app and dictionary
   updates. If an update changed a saved word, the search screen says so and the list
   lets you fix it. A damaged bookmarks file is reported and kept, never deleted.
@@ -43,7 +44,7 @@ Three rules the app never breaks:
 
 **Dictionary:** 58,793 entries, 123,926 definitions, 103,376 phrases, 160,001 word forms.
 
-**Tests:** 63 on the Mac, 11 on the emulator and 5 for the Duden parser, all passing on
+**Tests** (before the new entry layout): 63 on the Mac, 11 on the emulator and 5 for the Duden parser, all passing on
 27 December 2026.
 
 **Not tested:** anything on the real phone. That includes speed, Samsung's own

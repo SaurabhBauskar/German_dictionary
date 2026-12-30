@@ -1,9 +1,11 @@
 package com.langenscheidt.deen
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -22,12 +24,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -35,8 +44,10 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.langenscheidt.deen.dictionary.DictionaryDataSource
 import com.langenscheidt.deen.model.Entry
 import com.langenscheidt.deen.model.EntryExtras
+import com.langenscheidt.deen.model.EntryGrammar
 import com.langenscheidt.deen.model.GermanText
 import com.langenscheidt.deen.model.Phrase
 import com.langenscheidt.deen.model.PhraseGroup
@@ -56,8 +67,13 @@ import kotlinx.coroutines.launch
 sealed interface EntryState {
     data object Loading : EntryState
     data object NotFound : EntryState
-    data class Loaded(val entry: Entry, val senses: List<Sense>, val extras: EntryExtras) : EntryState
+    /** The opened entry first, then the others with exactly its spelling: schwärmen¹, schwärmen². */
+    data class Loaded(val pages: List<EntryPage>) : EntryState
 }
+
+data class EntryPage(val entry: Entry, val grammar: EntryGrammar, val senses: List<Sense>, val extras: EntryExtras)
+
+private fun DictionaryDataSource.page(entry: Entry) = EntryPage(entry, grammar(entry), senses(entry.id), extras(entry.id))
 
 /** What tapping a word led to. A single match navigates directly instead. */
 sealed interface WordTap {
@@ -93,7 +109,10 @@ class EntryViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             _state.value = store.query { ds ->
-                ds.entry(key)?.let { EntryState.Loaded(it, ds.senses(it.id), ds.extras(it.id)) } ?: EntryState.NotFound
+                val opened = ds.entry(key) ?: return@query EntryState.NotFound
+                val others = ds.entriesSpelled(opened.headwordNorm)
+                    .filter { it.id != opened.id && it.key.headword == key.headword }
+                EntryState.Loaded((listOf(opened) + others).map(ds::page))
             }
         }
     }
@@ -143,7 +162,7 @@ fun EntryScreen(
                 title = {},
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
                 actions = {
-                    val entry = (state as? EntryState.Loaded)?.entry
+                    val entry = (state as? EntryState.Loaded)?.pages?.first()?.entry
                     val saved = isSaved
                     if (entry != null && saved != null) {
                         TextButton(onClick = { viewModel.setSaved(entry, !saved) }) { Text(if (saved) "★ Saved" else "☆ Save") }
@@ -189,141 +208,175 @@ fun EntryScreen(
     }
 }
 
+/**
+ * Laid out like the Langenscheidt app: a banner per dictionary, the headword
+ * with its grammar, numbered meanings that run on into their examples, and the
+ * idioms at the end.
+ */
 @Composable
-private fun EntryContent(state: EntryState.Loaded, onWord: (String) -> Unit, padding: PaddingValues) {
-    val extras = state.extras
-    var allIdioms by rememberSaveable { mutableStateOf(false) }
-    var allPatterns by rememberSaveable { mutableStateOf(false) }
-    var allPhrases by rememberSaveable { mutableStateOf(false) }
+internal fun EntryContent(state: EntryState.Loaded, onWord: (String) -> Unit, padding: PaddingValues) {
+    var expanded by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val expand = { section: String -> expanded = expanded + section }
+    val pages = state.pages
     LazyColumn(
         Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item {
-            GermanWordText(
-                state.entry.headword,
-                onWord,
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 32.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                ),
-            )
-            Text(grammarLine(state.entry), style = MaterialTheme.typography.labelLarge)
+        var lastBanner: String? = null
+        fun banner(title: String) {
+            if (title != lastBanner) item { Banner(title) }
+            lastBanner = title
         }
-        if (extras.synonyms.isNotEmpty()) item { WordList("Synonyms", extras.synonyms, onWord) }
-        if (extras.antonyms.isNotEmpty()) item { WordList("Opposites", extras.antonyms, onWord) }
-        if (state.senses.isEmpty() && extras.isEmpty) {
-            item { Text("The dictionary has no details for this entry.") }
+
+        for (page in pages) {
+            banner(page.entry.key.source.bookTitle)
+            item { Header(page, onWord) }
+            if (page.senses.isEmpty() && page.extras.isEmpty) {
+                item { Text("The dictionary has no details for this entry.") }
+            }
+            // PONS numbering restarts at 1, so each source gets its own banner. Decision 1.
+            page.senses.groupBy { it.source }.forEach { (source, senses) ->
+                banner(source.bookTitle)
+                items(senses) { Line(senseLine(it), onWord) }
+            }
+            if (page.extras.patterns.isNotEmpty()) banner(Source.PONS.bookTitle)
+            phraseSection("Sentence patterns", page.extras.patterns, "patterns ${page.entry.id}", expanded, expand, onWord)
         }
-        // PONS numbering restarts at 1, so each source gets its own heading. Decision 1.
-        state.senses.groupBy { it.source }.forEach { (source, senses) ->
-            item { Text(source.label, style = MaterialTheme.typography.titleSmall) }
-            items(senses) { SenseBlock(it, onWord) }
-        }
-        phraseSection("Idioms · Duden", extras.idioms, allIdioms, { allIdioms = true }, onWord)
-        phraseSection("Sentence patterns · PONS", extras.patterns, allPatterns, { allPatterns = true }, onWord)
-        groupedPhraseSection("Phrases · Duden", extras.collocations, allPhrases, { allPhrases = true }, onWord)
+
+        // Duden does not tell homonyms apart, so the same phrases hang on each. Shown once.
+        val idioms = pages.flatMap { it.extras.idioms }.distinct()
+        val phrases = pages.flatMap { it.extras.collocations }.groupBy({ it.meaning }, { it.phrases })
+            .map { (meaning, lists) -> PhraseGroup(meaning, lists.flatten().distinct()) }
+        if (idioms.isNotEmpty() || phrases.isNotEmpty()) banner("Duden · Stilwörterbuch")
+        phraseSection("Idioms", idioms, "idioms", expanded, expand, onWord)
+        groupedPhraseSection("Phrases", phrases, "phrases", expanded, expand, onWord)
+    }
+}
+
+private val Source.bookTitle get() = "$label · Deutsch als Fremdsprache"
+
+@Composable
+private fun Banner(title: String) = Text(
+    title,
+    Modifier
+        .fillMaxWidth()
+        .padding(top = 8.dp)
+        .background(MaterialTheme.colorScheme.secondaryContainer)
+        .padding(horizontal = 8.dp, vertical = 6.dp)
+        .semantics { heading() },
+    color = MaterialTheme.colorScheme.onSecondaryContainer,
+    style = MaterialTheme.typography.titleSmall,
+    textAlign = TextAlign.Center,
+)
+
+@Composable
+private fun Header(page: EntryPage, onWord: (String) -> Unit) = Column(
+    Modifier.padding(top = 8.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+) {
+    val entry = page.entry
+    val open by rememberUpdatedState(onWord)
+    val headword = remember(page) {
+        AnnotatedString.Builder(
+            // The dots would split the word, so with them the whole of it is one tap target.
+            page.grammar.syllables?.let { tappableAs(it, entry.headword.raw) { word -> open(word) } }
+                ?: tappableWords(entry.headword) { open(it) },
+        ).apply {
+            // Only numbers the book printed. Others are artefacts of parsing.
+            if (entry.isTrueHomonym == true) {
+                withStyle(SpanStyle(fontSize = 18.sp, baselineShift = BaselineShift(0.4f))) {
+                    append(entry.key.homonymIndex.toString())
+                }
+            }
+        }.toAnnotatedString()
+    }
+    Text(
+        headword,
+        Modifier.semantics { heading() },
+        style = MaterialTheme.typography.headlineLarge.copy(
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        ),
+    )
+    headerLine(entry, page.grammar).takeIf { it.isNotEmpty() }?.let {
+        GermanWordText(GermanText(it), onWord, style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic))
+    }
+    WordList("Synonyms", "≈", page.extras.synonyms, onWord)
+    WordList("Opposites", "↔", page.extras.antonyms, onWord)
+}
+
+@Composable
+private fun WordList(title: String, sign: String, words: List<GermanText>, onWord: (String) -> Unit) {
+    if (words.isEmpty()) return
+    Column(Modifier.padding(top = 4.dp)) {
+        SectionTitle(title)
+        GermanWordText(GermanText("$sign " + words.joinToString(", ") { it.raw }), onWord, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
 @Composable
-private fun WordList(title: String, words: List<GermanText>, onWord: (String) -> Unit) = Column {
-    Text(title, style = MaterialTheme.typography.titleSmall)
-    GermanWordText(GermanText(words.joinToString(", ") { it.raw }), onWord, style = MaterialTheme.typography.bodyLarge)
-}
+private fun SectionTitle(title: String) = Text(
+    title,
+    Modifier.semantics { heading() },
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    style = MaterialTheme.typography.labelLarge,
+)
 
 /** Starts short, because a common word such as "gut" has over 160 phrases. Hidden when empty. */
 private fun LazyListScope.phraseSection(
     title: String,
     phrases: List<Phrase>,
-    showAll: Boolean,
-    onShowAll: () -> Unit,
+    section: String,
+    expanded: List<String>,
+    onExpand: (String) -> Unit,
     onWord: (String) -> Unit,
 ) {
     if (phrases.isEmpty()) return
-    item { Text(title, style = MaterialTheme.typography.titleSmall) }
-    items(if (showAll) phrases else phrases.take(PHRASES_SHOWN)) { phrase ->
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            GermanWordText(phrase.text, onWord, style = MaterialTheme.typography.bodyLarge)
-            phrase.meaning?.let {
-                GermanWordText(
-                    it,
-                    onWord,
-                    Modifier.padding(start = 20.dp),
-                    style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
-                )
-            }
-        }
-    }
+    item { SectionTitle(title) }
+    val showAll = section in expanded
+    items(if (showAll) phrases else phrases.take(PHRASES_SHOWN)) { Line(phraseLine(it), onWord) }
     if (!showAll && phrases.size > PHRASES_SHOWN) {
-        item { TextButton(onClick = onShowAll) { Text("Show all ${phrases.size}") } }
+        item { TextButton(onClick = { onExpand(section) }) { Text("Show all ${phrases.size}") } }
     }
 }
 
-/** Like [phraseSection], with each group under the meaning its phrases illustrate. */
+/** Like [phraseSection], with each group beside the meaning its phrases illustrate. */
 private fun LazyListScope.groupedPhraseSection(
     title: String,
     groups: List<PhraseGroup>,
-    showAll: Boolean,
-    onShowAll: () -> Unit,
+    section: String,
+    expanded: List<String>,
+    onExpand: (String) -> Unit,
     onWord: (String) -> Unit,
 ) {
     if (groups.isEmpty()) return
-    item { Text(title, style = MaterialTheme.typography.titleSmall) }
+    item { SectionTitle(title) }
+    val showAll = section in expanded
     val total = groups.sumOf { it.phrases.size }
     var left = if (showAll) total else PHRASES_SHOWN
     for (group in groups) {
         if (left == 0) break
         val shown = group.phrases.take(left)
         left -= shown.size
-        group.meaning?.let { meaning ->
-            item {
-                GermanWordText(
-                    meaning,
-                    onWord,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontStyle = FontStyle.Italic,
-                        color = MaterialTheme.colorScheme.primary,
-                    ),
-                )
-            }
-        }
-        items(shown) { phrase ->
-            GermanWordText(
-                phrase,
-                onWord,
-                Modifier.padding(start = if (group.meaning == null) 0.dp else 20.dp),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-        }
+        item { Line(phraseGroupLine(group.copy(phrases = shown)), onWord) }
     }
     if (total > PHRASES_SHOWN && !showAll) {
-        item { TextButton(onClick = onShowAll) { Text("Show all $total") } }
+        item { TextButton(onClick = { onExpand(section) }) { Text("Show all $total") } }
     }
 }
 
 private const val PHRASES_SHOWN = 5
 
 @Composable
-private fun SenseBlock(sense: Sense, onWord: (String) -> Unit) = Column(
-    verticalArrangement = Arrangement.spacedBy(4.dp),
-) {
-    val body = MaterialTheme.typography.bodyLarge
-    val small = MaterialTheme.typography.bodyMedium
-    sense.usageLabel?.let {
-        GermanWordText(GermanText(it), onWord, style = small.copy(fontStyle = FontStyle.Italic))
-    }
-    GermanWordText(GermanText("${sense.number}. ${sense.definition.raw}"), onWord, style = body)
-    // The parsers join examples with " | ".
-    sense.examples?.raw?.split(" | ")?.forEach { example ->
-        GermanWordText(
-            GermanText(example),
-            onWord,
-            Modifier.padding(start = 20.dp),
-            style = small.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
-        )
+private fun Line(line: EntryLine, onWord: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    GermanWordText(line, onWord, style = MaterialTheme.typography.bodyLarge) { role ->
+        when (role) {
+            Role.Number -> SpanStyle(color = colors.tertiary, fontWeight = FontWeight.Bold)
+            Role.Label, Role.Example -> SpanStyle(fontStyle = FontStyle.Italic)
+            Role.Pattern -> SpanStyle(color = colors.secondary, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)
+            Role.Compound -> SpanStyle(fontWeight = FontWeight.Bold)
+        }
     }
 }

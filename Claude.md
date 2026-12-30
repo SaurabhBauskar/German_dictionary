@@ -345,6 +345,13 @@ The hash replaces the plan's `quick_check` + row count gate, which it subsumes.
 Check free space BEFORE `mkdirs`: on a full disk `mkdirs` fails without a reason, and
 the log cannot be written either (found on the emulator).
 
+## How an entry looks
+Modelled on the original Langenscheidt app, at the user's request (2026-12-28). Colours
+have fixed meanings, set in `Theme.kt`: navy headwords, maroon sense numbers, teal idioms
+and patterns, grey-blue banners. `EntryText.kt` decides how the parts run together and is
+JVM-tested. Not possible from the current data: teal patterns inside Langenscheidt senses
+(`parse_langenscheidt.py` drops the bold) and stress marks.
+
 ## Changing userdata.db
 It holds what the user made, so it must survive every update. Raise the version, write
 a `Migration`, and test it against `app/schemas/` (committed, one file per version).

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Placeholder. Phase 3 replaces this with the real theme:
-         Lora serif 32sp headwords, Inter body, primary #1A56A0. -->
+    <!-- The window before Compose draws. Colours and type are in Theme.kt. -->
     <style name="Theme.GermanDictionary" parent="android:Theme.Material.Light.NoActionBar" />
 </resources>

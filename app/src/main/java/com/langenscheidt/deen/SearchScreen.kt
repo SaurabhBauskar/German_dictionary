@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -226,7 +228,7 @@ private fun Results(results: SearchResults, onEntry: (StableKey) -> Unit) {
                 EntryRow(group.single(), onClick = { onEntry(group.single().entry.key) })
             } else {
                 ListItem(
-                    headlineContent = { Text(group.first().entry.headword.raw) },
+                    headlineContent = { Text(group.first().entry.headword.raw, style = headwordRowStyle()) },
                     supportingContent = { Text("${group.size} entries") },
                     trailingContent = { Text(if (expanded) "Hide" else "Show") },
                     modifier = Modifier.clickable { expanded = !expanded },
@@ -235,6 +237,7 @@ private fun Results(results: SearchResults, onEntry: (StableKey) -> Unit) {
                     group.forEach { EntryRow(it, Modifier.padding(start = 24.dp)) { onEntry(it.entry.key) } }
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }
@@ -247,7 +250,7 @@ fun EntryRow(
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) = ListItem(
-    headlineContent = { Text(preview.entry.headword.raw) },
+    headlineContent = { Text(preview.entry.headword.raw, style = headwordRowStyle()) },
     overlineContent = grammarLine(preview.entry).takeIf { it.isNotEmpty() }?.let { { Text(it) } },
     supportingContent = preview.definition?.let {
         { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -256,15 +259,23 @@ fun EntryRow(
     modifier = modifier.clickable(onClick = onClick),
 )
 
-fun grammarLine(entry: Entry): String {
-    val article = when (entry.gender) {
+/** Headwords look the same in a list as on the entry itself. */
+@Composable
+private fun headwordRowStyle() = MaterialTheme.typography.titleLarge.copy(
+    color = MaterialTheme.colorScheme.primary,
+    fontWeight = FontWeight.Bold,
+)
+
+fun grammarLine(entry: Entry): String =
+    listOfNotNull(entry.article, entry.partOfSpeech, entry.key.source.label).joinToString(" · ")
+
+val Entry.article: String?
+    get() = when (gender) {
         "maskulinum" -> "der"
         "femininum" -> "die"
         "neutrum" -> "das"
-        else -> entry.gender
+        else -> gender
     }
-    return listOfNotNull(article, entry.partOfSpeech, entry.key.source.label).joinToString(" · ")
-}
 
 val Source.label: String
     get() = when (this) {

@@ -51,6 +51,14 @@ data class Entry(
     val isTrueHomonym: Boolean?,
 )
 
+/** What stands beside the headword. */
+data class EntryGrammar(
+    /** "lau·fen". Null unless it is the headword with only dots added. */
+    val syllables: String?,
+    /** Inflected forms by word_forms.form_type, such as "preterite" to ["lief"]. */
+    val forms: Map<String, List<String>>,
+)
+
 data class Sense(
     /** Restarts at 1 within each source. [source] is the separator, not the number. */
     val number: Int,
